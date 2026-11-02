@@ -256,9 +256,9 @@ module.exports = {
         }
         _tfLines.push(`  💔 Aftermath when a form ends: Weaken 10t · Stun 2t · Bleed 7t`);
         _tfLines.push((player.level || 1) < TF.BERSERK_LEVEL
-          ? `  😈 Innate: ${Math.round(TF.BERSERK_CHANCE * 100)}%/turn BERSERK Quarter surge — the beast fights for you until Lv.${TF.BERSERK_LEVEL}`
-          : `  🧬 Innate: ${Math.round(TF.PASSIVE_CHANCE * 100)}%/turn random Quarter surge (×5, 3 turns)`);
-        _tfLines.push(`  📌 Cast: */${playerCmd} ${TF.TIERS[0].name}*`);
+          ? `  😈 Innate: ${Math.round(TF.BERSERK_CHANCE * 100)}%/turn BERSERK Quarter surge — ends at Lv.${TF.BERSERK_LEVEL}`
+          : `  ✅ Lv.${TF.BERSERK_LEVEL}+ — no random/BERSERK transformations; cast a form when you choose.`);
+        _tfLines.push(`  📌 Cast: */${playerCmd} ${TF.TIERS[0].name}* (or another unlocked form)`);
       } catch (e) {}
     }
 
