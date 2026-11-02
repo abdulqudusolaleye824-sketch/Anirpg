@@ -679,16 +679,26 @@ function findOtherRaid(sender, gate) {
 }
 /** Push #103a (BUG-093): pull a hunter out of EVERY raid roster (used by /forceclear). Returns count. */
 function evictFromAllRaids(sender, db) {
-  const sNum = GKM.normaliseJid(sender); let n = 0; let all = {};
-  try { all = GateManager.activeGates || {}; } catch (e) {}
-  for (const g of Object.values(all)) {
+  const sNum = GKM.normaliseJid(sender); let n = 0;
+  const all = new Map();
+  // Include both live objects and persisted snapshots: after a restart, a red gate may exist only in db.activeGates.
+  try { for (const [id, g] of Object.entries(GateManager.activeGates || {})) if (g) all.set(id, g); } catch (e) {}
+  try { for (const [id, g] of Object.entries(db?.activeGates || {})) if (g && !all.has(id)) all.set(id, g); } catch (e) {}
+  const same = (a) => a === sender || (!!sNum && GKM.normaliseJid(a) === sNum);
+  for (const g of all.values()) {
     try {
       const r = g && g.raid; if (!r) continue;
-      const before = (r.members || []).length;
-      if (Array.isArray(r.members)) r.members = r.members.filter(x => !(x.id === sender || (sNum && GKM.normaliseJid(x.id) === sNum)));
-      if (Array.isArray(g.raiders)) g.raiders = g.raiders.filter(x => !(x === sender || (sNum && GKM.normaliseJid(x) === sNum)));
-      if (Array.isArray(r.fallen)) r.fallen = r.fallen.filter(x => x !== sNum && x !== sender);
-      if ((r.members || []).length !== before) { n++; if (r.leader === sender && r.members.length) r.leader = r.members[0].id; try { saveGateState(db, g); } catch (e) {} }
+      const before = (r.members || []).length + (g.raiders || []).length + (g.guildRaiders || []).length + (g.externalRaiders || []).length + (g.pendingApplicants || []).length + (r.pendingApplicants || []).length;
+      if (Array.isArray(r.members)) r.members = r.members.filter(x => !same(x?.id));
+      for (const k of ['raiders', 'guildRaiders', 'externalRaiders', 'pendingApplicants']) if (Array.isArray(g[k])) g[k] = g[k].filter(x => !same(typeof x === 'object' ? (x.id || x.jid) : x));
+      if (Array.isArray(r.fallen)) r.fallen = r.fallen.filter(x => !same(x));
+      if (Array.isArray(r.pendingApplicants)) r.pendingApplicants = r.pendingApplicants.filter(x => !same(typeof x === 'object' ? (x.id || x.jid) : x));
+      const after = (r.members || []).length + (g.raiders || []).length + (g.guildRaiders || []).length + (g.externalRaiders || []).length + (g.pendingApplicants || []).length + (r.pendingApplicants || []).length;
+      if (after !== before) {
+        n++;
+        if (same(r.leader)) r.leader = r.members?.[0]?.id || null;
+        saveGateState(db, g);
+      }
     } catch (e) {}
   }
   return n;

@@ -162,6 +162,20 @@ function closeOne(gate, key, keyData, chatId, db, saveDatabase) {
       try { GR.releaseCombatLock(gate.id); } catch (e) {}
     } catch (e) { console.error('[closegate] cleanup:', e.message); }
 
+    // Close can leave a hunter listed in a duplicate/stale raid snapshot (especially after repeated /closegate on RED gates).
+    // Clear every roster reference for this gate's party so Shop/checkInBattle immediately see them as out of battle.
+    try {
+      const members = [...(gate.raiders || []), ...((gate.raid && gate.raid.members) || [])];
+      const ids = [...new Set(members.map(m => typeof m === 'string' ? m : m?.id).filter(Boolean))];
+      require('../../rpg/utils/CombatReset').clearParty(db, ids);
+      for (const id of ids) {
+        GR.evictFromAllRaids(id, db);
+        const bareId = bare(id);
+        const p = db.users?.[id] || Object.values(db.users || {}).find(u => bare(u?.id || u?.jid) === bareId);
+        if (p) { p.inBattle = false; p.inGate = false; p.currentGateId = null; p.gateRaid = null; }
+      }
+    } catch (e) { console.error('[closegate] hunter state cleanup:', e.message); }
+
     return { lines, won };
 }
 
