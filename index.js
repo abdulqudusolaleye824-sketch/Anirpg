@@ -1501,6 +1501,8 @@ let _forgeBusy = false;
 setInterval(async () => { if (_forgeBusy || !_dbReady) return; _forgeBusy = true; try { await require('./rpg/utils/CraftingSystem').tick(database, saveDatabase); } catch (e) { console.error('forge tick:', e.message); } finally { _forgeBusy = false; } }, 60 * 1000).unref?.();
 // Push #88w: transformation safety sweep — no form outlives 20 minutes.
 setInterval(() => { try { if (_dbReady) { const n = require('./rpg/utils/Transformation').sweep(database); if (n) saveDatabase(); } } catch (e) {} }, 60 * 1000).unref?.();
+// Reset bank liquidations wait out the 48-hour restore window; finalize due refunds durably.
+setInterval(() => { try { if (_dbReady && require('./commands/rpg/reset').processExpiredBankRefunds(database)) saveDatabase(); } catch (e) { console.error('reset bank-refund tick:', e.message); } }, 60 * 1000).unref?.();
 
 const AUTO_AFK_MS = 30 * 60 * 1000;
 setInterval(() => {
