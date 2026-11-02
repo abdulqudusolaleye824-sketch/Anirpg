@@ -101,6 +101,47 @@ function scrubCollections(db, variants, log) {
   }
 }
 
+/** Snapshot banks a reset may delete or alter: the owner's whole bank and any account rows for the target. */
+function snapshotBanks(db, variants) {
+  const banks = [];
+  for (const [bankId, bank] of Object.entries((db && db.banks) || {})) {
+    if (!bank || typeof bank !== 'object') continue;
+    const owned = variants.has(norm(bank.owner));
+    const hasAccount = (Array.isArray(bank.accounts) ? bank.accounts : []).some(a => a && variants.has(norm(a.userId)));
+    if (owned || hasAccount) banks.push({ bankId, owned, bank: JSON.parse(JSON.stringify(bank)) });
+  }
+  return { banks };
+}
+
+/** Restore only missing bank data; never overwrite live accounts or balances. */
+function restoreBanks(db, snapshot, variants, log = []) {
+  if (!snapshot || !Array.isArray(snapshot.banks) || !snapshot.banks.length) return 0;
+  if (!db.banks || typeof db.banks !== 'object') db.banks = {};
+  let restoredBanks = 0, restoredAccounts = 0;
+  for (const rec of snapshot.banks) {
+    if (!rec || !rec.bankId || !rec.bank) continue;
+    const saved = JSON.parse(JSON.stringify(rec.bank));
+    const live = db.banks[rec.bankId];
+    if (!live) {
+      db.banks[rec.bankId] = saved;
+      restoredBanks++;
+      restoredAccounts += Array.isArray(saved.accounts) ? saved.accounts.length : 0;
+      continue;
+    }
+    if (!Array.isArray(live.accounts)) live.accounts = [];
+    const rows = (Array.isArray(saved.accounts) ? saved.accounts : []).filter(a =>
+      a && (rec.owned || variants.has(norm(a.userId)))
+    );
+    for (const row of rows) {
+      if (live.accounts.some(a => a && String(a.userId) === String(row.userId))) continue;
+      live.accounts.push(JSON.parse(JSON.stringify(row)));
+      restoredAccounts++;
+    }
+  }
+  if (restoredBanks || restoredAccounts) log.push(`bank data restored: ${restoredBanks} bank(s), ${restoredAccounts} account row(s)`);
+  return restoredBanks + restoredAccounts;
+}
+
 /** Every *.json in the per-player data dirs is keyed by JID — sweep them all. */
 function dataDirs() {
   const dirs = [path.join(__dirname, '..', '..', 'rpg', 'data')];
@@ -311,7 +352,7 @@ function formatRemaining(ms) {
 
 // Exposed for the verification harness (same functions the command runs).
 module.exports = {
-  __test: { jidVariants, norm, entryMatches, scrubCollections, wipeGuilds, restoreGuilds, wipeLiveSessions, sideFiles, snapshotSideFiles, restoreSideFiles, wipeSideFiles },
+  __test: { jidVariants, norm, entryMatches, scrubCollections, snapshotBanks, restoreBanks, wipeGuilds, restoreGuilds, wipeLiveSessions, sideFiles, snapshotSideFiles, restoreSideFiles, wipeSideFiles },
   name: 'reset',
   description: '☠️ [Mod] Instantly wipe targeted user data (with 48-hr reversal & weekly mod cooldown)',
   usage: '/reset @user',
@@ -383,6 +424,7 @@ module.exports = {
       db.users[targetJid] = backup.data;
       const _rlog = [];
       try { restoreGuilds(db, backup.guilds, targetJid, _rlog); } catch (e) { console.error('[reset] guild restore failed:', e.message); }
+      try { restoreBanks(db, backup.banks, jidVariants(targetJid), _rlog); } catch (e) { console.error('[reset] bank restore failed:', e.message); }
       try { restoreSideFiles(backup.sideFiles); } catch (e) { console.error('[reset] side restore failed:', e.message); }
       delete db.userResetBackups[targetJid];
       saveDatabase();
@@ -446,10 +488,12 @@ module.exports = {
     const _variants = jidVariants(targetJid);
     const _log = [];
     const _guildSnapshot = wipeGuilds(db, targetJid, _variants, _log);
+    const _bankSnapshot = snapshotBanks(db, _variants);
     const _sideSnapshot = snapshotSideFiles(_variants);
     db.userResetBackups[targetJid] = {
       data: JSON.parse(JSON.stringify(targetUser)),
       guilds: _guildSnapshot,
+      banks: _bankSnapshot,
       sideFiles: _sideSnapshot,
       resetAt: Date.now(),
       expiresAt: Date.now() + REVERSAL_WINDOW_MS,
