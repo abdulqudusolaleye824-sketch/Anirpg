@@ -543,7 +543,7 @@ module.exports = {
         // Push #55: scavenger pets pay out on the clear, and every raider's
         // active pet gets XP for the fight (previously pets gained nothing).
         try {
-          const _sv = PetCombat.scavenge(sender, loot.nexus || 0);
+          const _sv = PetCombat.scavenge(sender, loot.grossNexus ?? loot.nexus ?? 0);
           if (_sv.bonus > 0) {
             player.gold = (player.gold || 0) + _sv.bonus;
             player.manaCrystals = (player.manaCrystals || 0) + Math.floor(_sv.bonus / 10);
