@@ -223,11 +223,21 @@ function describe(player) {
   const st = (e.statuses || []).map(x => `• Enemies: ${x.chance}% ${STATUS_LABEL[x.type] || x.type.toUpperCase()} (${x.duration}t)`);
   return [...fmt(e.ally, 'Allies'), ...fmt(e.enemy, 'Enemies'), ...st, `• Opening burst: ${e.burst}% ATK to every enemy`, `• Caster regenerates ${CASTER_REGEN_PCT}% max HP every turn`, `• Your moves cannot miss while your domain stands`];
 }
-const DOMAIN_LEVEL_POWER = 10; // One domain level outweighs the full class-quality range.
-function power(player) {
-  const d = player.domain || {};
-  let t = 0; try { const T = require('./Transformation'); if (T.isActive && T.isActive(player)) t = 25; } catch (e) {}
-  return Math.max(1, Number(d.level) || 1) * DOMAIN_LEVEL_POWER + Math.floor((Number(player.level) || 1) / 2) + Math.floor(_quality(player) / 4) + t;
+const DOMAIN_LEVEL_POWER = 10;
+function powerBreakdown(player) {
+  const d = player?.domain || {};
+  const level = Math.max(1, Number(d.level) || 1) * DOMAIN_LEVEL_POWER;
+  const hunterLevel = Math.floor((Number(player?.level) || 1) / 2);
+  const quality = Math.floor(_quality(player) / 4);
+  const magicPower = Math.floor(Math.log10(1 + Math.max(0, Number(player?.stats?.magicPower) || 0)) * 20);
+  let transformation = 0;
+  try { const T = require('./Transformation'); if (T.isActive && T.isActive(player)) transformation = 25; } catch (e) {}
+  return { level, hunterLevel, quality, magicPower, transformation, total: Math.max(1, level + hunterLevel + quality + magicPower + transformation) };
+}
+function power(player) { return powerBreakdown(player).total; }
+function powerBreakdownText(parts) {
+  if (!parts) return 'source details unavailable for the active legacy domain';
+  return `domain level +${parts.level} · hunter level +${parts.hunterLevel} · stats quality +${parts.quality} · magic power +${parts.magicPower}${parts.transformation ? ` · transformation +${parts.transformation}` : ''}`;
 }
 
 // Upgrade with UP: spends as many levels as `want` allows. Returns {levels, spent, level}.
@@ -354,25 +364,25 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
   if (cur && (cur.ownerId === myId || (Array.isArray(cur.ownerKeys) && _ownerKeys(player).some(k => cur.ownerKeys.includes(k))))) return { ok: false, error: `*${cur.name}* is already active (${cur.turnsLeft} turn${cur.turnsLeft === 1 ? '' : 's'} left).` };
   player.stats.energy = energy - _cost;
   player._battleEnergyPauseUntil = Date.now() + 10 * 1000; // Push #103j (owner): energy regen pauses 10 s after a domain
-  const myPow = power(player);
+  const myPowerParts = powerBreakdown(player);
+  const myPow = myPowerParts.total;
   if (cur) {
     // Recompute a hunter owner's live power when available so a domain persisted across a deploy
     // cannot keep its old, pre-fix level weighting for the rest of the battle.
     const curOwner = cur.side === 'hunter' ? [...allies, ...enemies].find(a =>
       a && (_ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)) ||
       [a.jid, a.id, a.name].filter(Boolean).map(String).includes(String(cur.ownerId)))) : null;
-    const curPower = curOwner ? power(curOwner) : (Number(cur.power) || 0);
-    // CLASH: composite power (domain level is the dominant factor); quality breaks only exact ties.
-    let win;
-    if (cur.side === 'monster') win = myPow > curPower;
-    else if (myPow !== curPower) win = myPow > curPower;
-    else win = _quality(player) > cur.quality;
-    if (!win) {
-      const _isAlly = cur.side === 'hunter' && allies.some(a => _ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)));
-      return { ok: false, clashed: true, error: _isAlly ? `🌌 *${cur.name}* (${cur.ownerName}) keeps the field. Your *${e.shown}* could not take the space (quality ${_quality(player)} · power ${myPow} vs ${cur.quality} · ${curPower}). ${_cost} energy lost.` : `💥 *DOMAIN CLASH!* Your *${e.shown}* (power ${myPow}) shattered against *${cur.name}* (${cur.side === 'monster' ? 'power ' + curPower : 'quality ' + cur.quality + ' · power ' + curPower}). ${_cost} energy lost.` };
-    }
+    const curParts = curOwner ? powerBreakdown(curOwner) : (cur.powerBreakdown || null);
+    const curPower = curParts ? curParts.total : (Number(cur.power) || 0);
+    // Strict comparison: the higher composite score always wins; exact ties keep the already-open field.
+    const win = myPow > curPower;
     const _isAlly = cur.side === 'hunter' && allies.some(a => _ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)));
-    lines.push(_isAlly ? `🌌 *${e.shown}* takes the space from *${cur.name}*.` : `💥 *DOMAIN CLASH!* *${e.shown}* overpowers *${cur.name}* (${myPow} vs ${curPower}) — the rival domain shatters!`);
+    if (!win) {
+      const gap = Math.max(0, curPower - myPow);
+      const outcome = gap ? `Your domain is short by *${gap} power*.` : `The scores are tied, so the already-open domain keeps the field.`;
+      return { ok: false, clashed: true, error: `💥 *DOMAIN CLASH — LOST.* Your *${e.shown}*: *${myPow}* (${powerBreakdownText(myPowerParts)}). *${cur.name}*: *${curPower}* (${powerBreakdownText(curParts)}). ${outcome} ${_cost} energy lost.` };
+    }
+    lines.push(`💥 *DOMAIN CLASH — WON!* *${e.shown}* ${myPow} (${powerBreakdownText(myPowerParts)}) overpowers *${cur.name}* ${curPower} (${powerBreakdownText(curParts)}) — the rival domain shatters!`);
     shatter(arena, [...allies, ...enemies], []);
   }
   const src = `Domain: ${e.shown}`;
@@ -412,7 +422,7 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
       _fxLines.push(`💥 *${f.name || 'Enemy'}* — ${dealt.toLocaleString()} burst${arena.kind === 'pvp' && (f.stats?.hp || f.hp || 0) <= 0 ? ' · ☠️ KNOCKOUT' : ''}${hit.length ? ` · ${hit.join(' + ')}` : ''}`);
     }
   } catch (e3) {}
-  arena.domain = { ownerId: myId, ownerKeys: _ownerKeys(player), ownerName: player.name, side: 'hunter', name: e.shown, expiresAt: Date.now() + DOMAIN_TTL_MS, effectName: e.name, level: e.level, turnsLeft: e.turns, power: myPow, quality: _quality(player), className: player.domain.class };
+  arena.domain = { ownerId: myId, ownerKeys: _ownerKeys(player), ownerName: player.name, side: 'hunter', name: e.shown, expiresAt: Date.now() + DOMAIN_TTL_MS, effectName: e.name, level: e.level, turnsLeft: e.turns, power: myPow, powerBreakdown: myPowerParts, quality: _quality(player), magicPower: Number(player.stats?.magicPower) || 0, className: player.domain.class };
   _register(arena, myId); for (const k of _ownerKeys(player)) _register(arena, k);
   player.domain.casts = (player.domain.casts || 0) + 1;
   const d = player.domain;
@@ -686,4 +696,4 @@ function findBattle(player, sender, db) {
   return null;
 }
 
-module.exports = { UP_SHARE_MIN_LEVEL, syncClass, monsterWarn, DOMAIN_WARN_MS, reconDomain, SETUP_MARKERS, releaseShield, ownerFell, domainVariance, DOMAIN_TTL_MS, CASTER_REGEN_PCT, costFor, CLASS_KITS, kitFor, SKILL_DOMAINS, BREAK, splitMessages, sendDomain, FAMILY_DOMAINS, isShielded, shieldLine, monsterDomainInfo, MONSTER_DOMAINS, setupStep, setupPrompt, handleSetupReply, rename, pvpArena, endPvpArena, findBattle, CAST_ENERGY, MAX_LEVEL, UP_SHARE_CAP, ARCHETYPES, CLASS_DOMAINS, STAT_LABEL, effectFor, scale, turnsFor, costToNext, ensure, has, unlock, scaledEffect, describe, power, upgrade, arenaOf, active, shatter, tick, expand, monsterPower, monsterEligible, monsterTry, onLevelUp, shareUP };
+module.exports = { UP_SHARE_MIN_LEVEL, syncClass, monsterWarn, DOMAIN_WARN_MS, reconDomain, SETUP_MARKERS, releaseShield, ownerFell, domainVariance, DOMAIN_TTL_MS, CASTER_REGEN_PCT, costFor, CLASS_KITS, kitFor, SKILL_DOMAINS, BREAK, splitMessages, sendDomain, FAMILY_DOMAINS, isShielded, shieldLine, monsterDomainInfo, MONSTER_DOMAINS, setupStep, setupPrompt, handleSetupReply, rename, pvpArena, endPvpArena, findBattle, CAST_ENERGY, MAX_LEVEL, UP_SHARE_CAP, ARCHETYPES, CLASS_DOMAINS, STAT_LABEL, effectFor, scale, turnsFor, costToNext, ensure, has, unlock, scaledEffect, describe, power, upgrade, arenaOf, active, shatter, tick, expand, monsterPower, monsterEligible, monsterTry, onLevelUp, shareUP, powerBreakdown, powerBreakdownText };

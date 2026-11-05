@@ -1577,6 +1577,16 @@ function startBotScheduler(personalityKey) {
 // ========================================
 // BOOT ALL CONFIGURED BOTS
 // ========================================
+function scheduleBotBootReport() {
+  let tries = 0;
+  const run = async () => {
+    tries++;
+    const ok = await MultiSocketManager.sendBootStatusReport(getDatabase);
+    if (!ok && tries < 4) setTimeout(run, 30_000).unref?.();
+  };
+  setTimeout(run, 60_000).unref?.();
+}
+
 async function startup() {
   const mongoOk = await connectMongo();
   // ── Push #23: freshest-wins persistence ──────────────────────────
@@ -1860,6 +1870,7 @@ async function startup() {
       await new Promise(r => setTimeout(r, 1500));
     }
     console.log('✅ All bots startup initiated (forced list)');
+    scheduleBotBootReport();
     return;
   }
 
@@ -1956,6 +1967,7 @@ async function startup() {
     await new Promise(r => setTimeout(r, 1500));
   }
   console.log('✅ All bots startup initiated');
+  scheduleBotBootReport();
 
   // ── Init per-system schedulers that don't depend on any particular bot ─
   // Push #47: this called GuildWar.resolveExpiredWars() — a method that has
