@@ -223,10 +223,11 @@ function describe(player) {
   const st = (e.statuses || []).map(x => `• Enemies: ${x.chance}% ${STATUS_LABEL[x.type] || x.type.toUpperCase()} (${x.duration}t)`);
   return [...fmt(e.ally, 'Allies'), ...fmt(e.enemy, 'Enemies'), ...st, `• Opening burst: ${e.burst}% ATK to every enemy`, `• Caster regenerates ${CASTER_REGEN_PCT}% max HP every turn`, `• Your moves cannot miss while your domain stands`];
 }
+const DOMAIN_LEVEL_POWER = 10; // One domain level outweighs the full class-quality range.
 function power(player) {
   const d = player.domain || {};
   let t = 0; try { const T = require('./Transformation'); if (T.isActive && T.isActive(player)) t = 25; } catch (e) {}
-  return (d.level || 1) * 4 + (player.level || 1) + Math.floor(_quality(player) / 2) + t;
+  return Math.max(1, Number(d.level) || 1) * DOMAIN_LEVEL_POWER + Math.floor((Number(player.level) || 1) / 2) + Math.floor(_quality(player) / 4) + t;
 }
 
 // Upgrade with UP: spends as many levels as `want` allows. Returns {levels, spent, level}.
@@ -355,17 +356,23 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
   player._battleEnergyPauseUntil = Date.now() + 10 * 1000; // Push #103j (owner): energy regen pauses 10 s after a domain
   const myPow = power(player);
   if (cur) {
-    // CLASH
+    // Recompute a hunter owner's live power when available so a domain persisted across a deploy
+    // cannot keep its old, pre-fix level weighting for the rest of the battle.
+    const curOwner = cur.side === 'hunter' ? [...allies, ...enemies].find(a =>
+      a && (_ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)) ||
+      [a.jid, a.id, a.name].filter(Boolean).map(String).includes(String(cur.ownerId)))) : null;
+    const curPower = curOwner ? power(curOwner) : (Number(cur.power) || 0);
+    // CLASH: composite power (domain level is the dominant factor); quality breaks only exact ties.
     let win;
-    if (cur.side === 'monster') win = myPow > cur.power;
-    else if (cur.quality !== _quality(player)) win = _quality(player) > cur.quality;
-    else win = myPow > cur.power;
+    if (cur.side === 'monster') win = myPow > curPower;
+    else if (myPow !== curPower) win = myPow > curPower;
+    else win = _quality(player) > cur.quality;
     if (!win) {
       const _isAlly = cur.side === 'hunter' && allies.some(a => _ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)));
-      return { ok: false, clashed: true, error: _isAlly ? `🌌 *${cur.name}* (${cur.ownerName}) is the more refined domain — it keeps the field. Your *${e.shown}* could not take the space (quality ${_quality(player)} · power ${myPow} vs ${cur.quality} · ${cur.power}). ${_cost} energy lost.` : `💥 *DOMAIN CLASH!* Your *${e.shown}* (power ${myPow}) shattered against *${cur.name}* (${cur.side === 'monster' ? 'power ' + cur.power : 'quality ' + cur.quality + ' · power ' + cur.power}). ${_cost} energy lost.` };
+      return { ok: false, clashed: true, error: _isAlly ? `🌌 *${cur.name}* (${cur.ownerName}) keeps the field. Your *${e.shown}* could not take the space (quality ${_quality(player)} · power ${myPow} vs ${cur.quality} · ${curPower}). ${_cost} energy lost.` : `💥 *DOMAIN CLASH!* Your *${e.shown}* (power ${myPow}) shattered against *${cur.name}* (${cur.side === 'monster' ? 'power ' + curPower : 'quality ' + cur.quality + ' · power ' + curPower}). ${_cost} energy lost.` };
     }
     const _isAlly = cur.side === 'hunter' && allies.some(a => _ownerKeys(a).some(k => k === String(cur.ownerId) || (cur.ownerKeys || []).includes(k)));
-    lines.push(_isAlly ? `🌌 *${e.shown}* is the more refined domain — it takes the space *${cur.name}* held.` : `💥 *DOMAIN CLASH!* *${e.shown}* overpowers *${cur.name}* (${myPow} vs ${cur.power}) — the rival domain shatters!`);
+    lines.push(_isAlly ? `🌌 *${e.shown}* takes the space from *${cur.name}*.` : `💥 *DOMAIN CLASH!* *${e.shown}* overpowers *${cur.name}* (${myPow} vs ${curPower}) — the rival domain shatters!`);
     shatter(arena, [...allies, ...enemies], []);
   }
   const src = `Domain: ${e.shown}`;

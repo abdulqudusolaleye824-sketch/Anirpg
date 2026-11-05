@@ -1117,7 +1117,7 @@ function isChatAddressed({ isGroup, isMentioned, isQuoted, nameInText }) {
 // ("why?", "yes") met silence — conversations couldn't flow. Now, after
 // the bot replies to someone, their follow-ups within 3 minutes are
 // answered without tagging. Each bot reply extends the window.
-const CHAT_WINDOW_MS = 3 * 60 * 1000;
+const CHAT_WINDOW_MS = 30 * 60 * 1000;
 const _chatWindows = new Map(); // chatId -> Map(sender -> lastBotReplyTs)
 function _inChatWindow(chatId, sender) {
   try {
@@ -1133,9 +1133,10 @@ function _touchChatWindow(chatId, sender) {
 }
 // /chatbot off mutes chatter in a group (slash commands still work).
 function isChatbotMuted(db, chatId) {
-  // Push #27: chatbot defaults OFF — a group chats only after /chatbot on.
+  // AI conversation is group-only; direct messages are never auto-answered.
+  // Groups remain opt-in and chat only after an admin runs /chatbot on.
   try {
-    if (chatId && !String(chatId).endsWith('@g.us')) return false; // DMs always chat
+    if (!chatId || !String(chatId).endsWith('@g.us')) return true;
     return !(db && db.groupSettings && db.groupSettings[chatId]
       && db.groupSettings[chatId].chatbot === true);
   } catch (_) { return true; }

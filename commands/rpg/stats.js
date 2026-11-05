@@ -2,7 +2,7 @@
 const PlayerMigration = require('../../rpg/utils/PlayerMigration');
 const { getEquippedBonuses } = require('../../rpg/utils/GearSystem');
 const { applyAllocationsToStats } = require('../../rpg/utils/StatAllocationSystem');
-const { AWAKENING_RANKS, calculatePowerRating, getPowerLabel } = require('../../rpg/utils/SoloLevelingCore');
+const { AWAKENING_RANKS, calculatePlayerPower, getPowerLabel } = require('../../rpg/utils/SoloLevelingCore');
 const { getQualityLabel } = require('../../rpg/utils/ClassSystem');
 const UI = require('../../rpg/utils/UI');
 const Buttons = (()=>{ try { return require('../../utils/buttons'); } catch(e){ return null; } })();
@@ -31,12 +31,14 @@ module.exports = {
       const getStats = (p) => {
         const g = getEquippedBonuses(p);
         const w = p.weapon?.bonus || 0;
+        let t = {}; try { t = require('../../rpg/utils/TitleSystem').getEquippedBoost(p) || {}; } catch (e) {}
+        let c = {}; try { c = require('../../rpg/utils/ConstellationSystem').getSponsorBonus(p) || {}; } catch (e) {}
         return {
-          atk:  (p.stats.atk||0) + (g.atk||0) + w,
-          def:  (p.stats.def||0) + (g.def||0),
-          hp:   (p.stats.maxHp||100) + (g.hp||0),
-          spd:  (p.stats.speed||0) + (g.speed||0),
-          crit: (p.stats.critChance||0) + (g.crit||0),
+          atk:  (p.stats.atk||0) + (g.atk||0) + w + (t.atk||0) + (c.atk||0),
+          def:  (p.stats.def||0) + (g.def||0) + (t.def||0) + (c.def||0),
+          hp:   (p.stats.maxHp||100) + (g.hp||0) + (t.maxHp||0) + (c.maxHp||0),
+          spd:  (p.stats.speed||0) + (g.speed||0) + (t.speed||0) + (c.speed||0),
+          crit: (p.stats.critChance||0) + (g.crit||0) + (t.crit||0),
         };
       };
       const ps = getStats(player);
@@ -48,8 +50,8 @@ module.exports = {
       const oRank  = AWAKENING_RANKS[other.awakenRank] || AWAKENING_RANKS['E'];
       const pElo   = player.pvpElo || 1000;
       const oElo   = other.pvpElo || 1000;
-      const pPow   = calculatePowerRating(player.stats, [], null);
-      const oPow   = calculatePowerRating(other.stats, [], null);
+      const pPow   = calculatePlayerPower(player);
+      const oPow   = calculatePlayerPower(other);
 
       return sock.sendMessage(chatId, {
         text: [
