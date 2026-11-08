@@ -246,28 +246,24 @@ function maybeHourlySnapshot() {
   pruneSnapshots();
 }
 // ═══════════════════════════════════════════════════════════════
-// Push #47 — persistence CPU budget (this is what was making the bot crawl)
-//
-// 381 `saveDatabase()` call sites used to each trigger: a pretty-printed
-// JSON.stringify of the WHOLE document (indent costs ~2-3x), a SECOND full
-// stringify purely for the Mongo size guard, and then the driver's own
-// serialize. With hundreds of players the loop was blocked for hundreds of ms
-// per save on a throttled Oracle VM — slow commands, missed WhatsApp
-// keepalives, and a Mongo doc bumping into its 16MB ceiling.
-//
-// Now: the document is serialized ONCE per write window (compact), that string
-// feeds the file write and the size guard, and writes are coalesced into a
-// minimum interval with a bounded maximum wait (so a busy group can never
-// starve persistence, and an idle one never spins).
+// Persistence CPU budget: coalesce save requests into a 15 s crash-safe SQLite
+// commit. The JSON file is a recovery mirror, not the primary store, so it is
+// compactly refreshed every 120 s (or immediately if SQLite is unavailable),
+// while Mongo remains on its 60 s cadence. This avoids serializing the entire
+// JSON mirror on every SQLite commit. Track both write paths separately so the
+// live /api/db-health latency report can show which operation is blocking.
 // ═══════════════════════════════════════════════════════════════
 const SAVE_MIN_INTERVAL_MS = parseInt(process.env.SAVE_MIN_INTERVAL_MS || '15000', 10); // Push #102e2: 3 s → 15 s (9 MB document; SQLite live store is the crash-safe copy)
-const SAVE_MAX_WAIT_MS     = parseInt(process.env.SAVE_MAX_WAIT_MS || '30000', 10);     // Push #102e2: 10 s → 30 s
-const MONGO_MIN_INTERVAL_MS = parseInt(process.env.MONGO_MIN_INTERVAL_MS || '60000', 10); // Push #102e2
+const SAVE_MAX_WAIT_MS     = parseInt(process.env.SAVE_MAX_WAIT_MS || '30000', 10);
+const JSON_BACKUP_MIN_INTERVAL_MS = parseInt(process.env.JSON_BACKUP_MIN_INTERVAL_MS || '120000', 10); // SQLite is primary; JSON is the recovery mirror.
+const MONGO_MIN_INTERVAL_MS = parseInt(process.env.MONGO_MIN_INTERVAL_MS || '60000', 10);
 let _snap = { str: null, at: 0, bytes: 0 };
 let _saveDirty = false;
 let _saveFirstDirtyAt = 0;
 let _saveTimer = null;
-let _lastWriteAt = 0;
+let _lastWriteAt = 0; // last live SQLite commit (not the JSON mirror)
+let _lastJsonBackupAt = 0;
+let _jsonBackupTimer = null;
 const PerfMonitor = require('./rpg/utils/PerfMonitor');
 const perfCounters = PerfMonitor.counters;
 
@@ -697,7 +693,7 @@ async function _writeJsonBackup() {
       await fs.promises.rename(tmpPath, DB_PATH);
       perfCounters.writes++;
       perfCounters.lastWriteMs = Date.now() - _writeT0;
-      _lastWriteAt = Date.now();
+      _lastJsonBackupAt = Date.now();
       _snap.at = 0;                      // this snapshot is now consumed
       try { maybeHourlySnapshot(); } catch {} // Push #32: L2 generations
     } catch (e) {
@@ -719,6 +715,29 @@ async function _writeJsonBackup() {
   return _jsonWriteInFlight;
 }
 
+function _scheduleJsonBackup(force = false) {
+  const sqliteLive = (() => { try { return Storage.isAvailable(); } catch (e) { return false; } })();
+  if (!sqliteLive || force) {
+    if (_jsonBackupTimer) { clearTimeout(_jsonBackupTimer); _jsonBackupTimer = null; }
+    _lastJsonBackupAt = Date.now();
+    return _writeJsonBackup();
+  }
+  const wait = JSON_BACKUP_MIN_INTERVAL_MS - (Date.now() - _lastJsonBackupAt);
+  if (wait <= 0) {
+    _lastJsonBackupAt = Date.now();
+    return _writeJsonBackup();
+  }
+  if (!_jsonBackupTimer) {
+    _jsonBackupTimer = setTimeout(() => {
+      _jsonBackupTimer = null;
+      _lastJsonBackupAt = Date.now();
+      _writeJsonBackup();
+    }, wait);
+    _jsonBackupTimer.unref?.();
+  }
+  return _jsonWriteInFlight;
+}
+
 const saveDatabase = () => {
   if (!_dbReady) { console.warn('🛡️ saveDatabase ignored — database not loaded yet'); return; }
   // Push #23: stamp every save so boot can pick the FRESHER mirror.
@@ -729,10 +748,8 @@ const saveDatabase = () => {
   const now = Date.now();
   const sinceWrite = now - _lastWriteAt;
   const waited = now - _saveFirstDirtyAt;
-  // Outside combat/queue bursts this writes immediately; under load it merges
-  // every save inside the window into ONE serialize + ONE file write, and the
-  // max-wait bound guarantees the mirrors can never be starved (the exact bug
-  // Push #24 fixed for Mongo — the JSON path still had it).
+  // Coalesce bursts behind the SQLite commit cadence; JSON and Mongo mirrors
+  // have their own bounded schedules and never postpone the live store.
   if (!_saveTimer && sinceWrite >= SAVE_MIN_INTERVAL_MS) { _flushSaveNow(); return; }
   if (_saveTimer) return;
   const delay = Math.max(0, Math.min(SAVE_MIN_INTERVAL_MS - sinceWrite, SAVE_MAX_WAIT_MS - waited));
@@ -746,9 +763,13 @@ function _flushSaveNow() {
   _saveFirstDirtyAt = 0;
   // Push #65: the SQLite live store is written FIRST — it is synchronous and
   // atomic, so the crash-safe copy always leads the (async) mirrors.
-  try { Storage.save(database); } catch (e) {}
+  let sqliteOk = false;
+  const sqliteT0 = Date.now();
+  try { sqliteOk = !!Storage.save(database); if (sqliteOk) perfCounters.sqliteWrites++; } catch (e) {}
+  perfCounters.lastSQLiteWriteMs = Date.now() - sqliteT0;
+  _lastWriteAt = Date.now();
   try { saveToMongo(); } catch (e) {}
-  try { _writeJsonBackup(); } catch (e) {}
+  try { _scheduleJsonBackup(!sqliteOk); } catch (e) {}
 }
 
 /** Force a write right now (shutdown / critical mutation). */
@@ -757,8 +778,11 @@ async function flushSaveNow(reason) {
   const wasDirty = _saveDirty;
   _saveDirty = false; _saveFirstDirtyAt = 0;
   try { database.__savedAt = Date.now(); } catch {}
-  try { Storage.save(database); } catch (e) {} // Push #65: live store first
-  try { await _writeJsonBackup(); } catch (e) {}
+  const sqliteT0 = Date.now();
+  try { if (Storage.save(database)) perfCounters.sqliteWrites++; } catch (e) {} // Push #65: live store first
+  perfCounters.lastSQLiteWriteMs = Date.now() - sqliteT0;
+  _lastWriteAt = Date.now();
+  try { await _scheduleJsonBackup(true); } catch (e) {}
   try { await _doMongoWrite(); } catch (e) {}
   if (wasDirty) { /* nothing pending beyond what we just wrote */ }
   return true;
