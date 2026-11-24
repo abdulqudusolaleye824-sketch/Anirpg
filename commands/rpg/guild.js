@@ -53,7 +53,7 @@ const REGULAR_SHOP_POOL = [
   { id: 'xp_booster', name: 'XP Booster', category: 'Potions', type: 'potion', currency: 'gold', basePrice: 5000, description: '+50% XP for 3 battles', key: 'xpBooster' },
   { id: 'nexus_mult', name: 'Nexus Multiplier', category: 'Potions', type: 'potion', currency: 'gold', basePrice: 8000, description: 'Next 3 wins give 2x gold', key: 'goldMult' },
   { id: 'shield_scroll', name: 'Shield Scroll', category: 'Potions', type: 'potion', currency: 'gold', basePrice: 4000, description: 'Absorbs one hit in next fight', key: 'shieldScroll' },
-  { id: 'might_elixir', name: 'Elixir of Might', category: 'Potions', type: 'potion', currency: 'gold', basePrice: 12000, description: '+20 ATK for next 5 battles', key: 'mightElixir' },
+  { id: 'might_elixir', name: 'Elixir of Might', category: 'Potions', type: 'potion', currency: 'gold', basePrice: 12000, description: '+5 ATK for next 5 battles', key: 'mightElixir' },
 
   // Pet Food (Nexus)
   { id: 'pet_food_kibble', name: 'Monster Kibble', category: 'Pet Food', type: 'pet_food', currency: 'gold', basePrice: 500, description: 'Restores 30 pet hunger' },
@@ -201,6 +201,13 @@ module.exports = {
       const isGroupChat = String(chatId).endsWith('@g.us');
       const v = GK.visible(db, sender);
       if (!v.ok) return sock.sendMessage(chatId, { text: v.error }, { quoted: msg });
+      if (String(args[1]||'').toLowerCase()==='--logs' || String(args[1]||'').toLowerCase()==='logs') {
+        const access=GK.access(db,sender);
+        if(!access.ok||access.role!=='officer')return sock.sendMessage(chatId,{text:'❌ Only this guild’s leader/officers can view gate-key usage logs.'},{quoted:msg});
+        const entries=GK.history(db,access.guildName);
+        saveDatabase();
+        return sock.sendMessage(chatId,{text:`${FRAME}\n${GK.logsText(entries,access.guildName)}\n${FRAME}`},{quoted:msg});
+      }
       saveDatabase(); // migration stamps
       const keys = v.keys;
       if (!keys.length) return sock.sendMessage(chatId, { text: `${FRAME}\n🔑 *${v.guildName.toUpperCase()} KEYRING*${pro ? ' 💎' : ''}\n${FRAME}\n\n❌ No live gate keys. Buy one with */gate buy* when a gate spawns — it lands here.` }, { quoted: msg });

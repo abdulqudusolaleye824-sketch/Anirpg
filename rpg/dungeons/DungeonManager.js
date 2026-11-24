@@ -180,22 +180,44 @@ function partySeverity(members) {
   }
   const n = list.length;
   const avgLvl = lvl / n;
-  // A "baseline" hunter for this content: ~ (60 + 4×level) ATK-equivalent total
   const expectedPer = 260 + avgLvl * 14;
-  const statRatio = total / Math.max(1, expectedPer * n);
+  const statRatio = (total / n) / Math.max(1, expectedPer);
   const lvlRatio = avgLvl / 20;
-  const ratio = (statRatio * 0.6 + lvlRatio * 0.4) * Math.sqrt(n); // Push #96h-f: level weighs more
-  let sev = 0.55 + ratio * 0.75;
-  return Math.round(Math.max(1.0, Math.min(12.0, sev)) * 100) / 100;
+  // Log compression keeps high-rank outliers from pinning every enemy at a
+  // hard multiplier cap. Party size is handled separately in the HP budget.
+  const powerTerm = Math.log2(1 + Math.max(0, statRatio));
+  const ratio = powerTerm * 0.45 + lvlRatio * 0.4;
+  const sev = 0.8 + ratio * 0.45;
+  return Math.round(Math.max(0.9, Math.min(5.0, sev)) * 100) / 100;
 }
 
 // Push #88n: global monster buff — ATK +70%, DEF +40% on top of level/floor scaling.
 const MON_ATK_BUFF = 1.7, MON_DEF_BUFF = 1.4 * 1.75 * 2.2, MON_HP_BUFF = 1.5, MON_SPD_BUFF = 1.75 * 2 * 1.4; /* Push #96h-c: +40% */ // Push #96d: DEF ×2.2, SPD ×2 // Push #88o: +50% HP · Push #88z: DEF +75%, SPD +75%
-function scaleMonsterForFloor(baseMonster, playerLevel, floor, severity = 1) {
+function _partyBudget(members, floor, isBoss) {
+  const list = (Array.isArray(members) ? members : members ? [members] : []).filter(Boolean);
+  if (!list.length) return null;
+  let atk = 0, rankTotal = 0, count = 0;
+  const rankScore = { F: 0, E: 1, D: 2, C: 3, B: 4, A: 5, S: 6, SS: 7, NATIONAL: 8, BEYOND: 9 };
+  for (const u of list) {
+    let ts = null; try { ts = require('./GateRaid').totalStatsOf(u, u.jid || u.id); } catch (e) {}
+    atk += Math.max(1, Number(ts?.atk || u.stats?.atk) || 1);
+    let r = String(u.awakenRank || u.hunterRank || u.rank || 'E').toUpperCase().replace(/-?RANK$/, '');
+    rankTotal += rankScore[r] ?? 1; count++;
+  }
+  if (!count) return null;
+  const dungeonRank = rankScore[_getRankByFloor(floor)] ?? 0;
+  const rankGap = rankTotal / count - dungeonRank;
+  const targetRounds = isBoss ? Math.max(2.5, Math.min(8, 6 - rankGap * 0.55)) : Math.max(0.7, Math.min(1.4, 1.1 - rankGap * 0.07));
+  return { atk, members: count, targetHp: Math.ceil(atk * targetRounds) };
+}
+
+function scaleMonsterForFloor(baseMonster, playerLevel, floor, severity = 1, members = null) {
   const floorMult  = 1 + (floor - 1) * 0.15;  // Push #88: steeper climb per floor
   const levelMult  = 1 + (playerLevel - 1) * 0.05; // Push #96h-f: hunter LEVEL drives the tower harder (was 3%/lvl)
   const combined   = floorMult * levelMult * Math.max(1, Number(severity) || 1);
-  let _rp = 1, _rpHp = 1; try { const _RP = require('../utils/RankPower'); _rp = _RP.monsterMult(_getRankByFloor(floor)); _rpHp = _RP.monsterHpMult(_getRankByFloor(floor)); } catch (e) { _rp = 1; _rpHp = 1; } // Push #103i · 10-30: full ladder + HP ×2 for B+
+  let _rp = 1, _rpHp = 1; try { const _RP = require('../utils/RankPower'); _rp = _RP.monsterMult(_getRankByFloor(floor)); _rpHp = _RP.monsterHpMult(_getRankByFloor(floor)); } catch (e) { _rp = 1; _rpHp = 1; }
+  const team = _partyBudget(members, floor, false);
+  const hp = Math.max(Math.floor(baseMonster.baseHp * combined * 0.5 * MON_HP_BUFF * _rpHp), team?.targetHp || 0);
   return {
     name: baseMonster.name,
     emoji: baseMonster.emoji,
@@ -205,8 +227,8 @@ function scaleMonsterForFloor(baseMonster, playerLevel, floor, severity = 1) {
     isElite: false,
     isBoss: false,
     stats: {
-      hp:    Math.floor(baseMonster.baseHp  * combined * 0.5 * MON_HP_BUFF * _rpHp),
-      maxHp: Math.floor(baseMonster.baseHp  * combined * 0.5 * MON_HP_BUFF * _rpHp),
+      hp,
+      maxHp: hp,
       atk:   Math.floor(baseMonster.baseAtk * combined * 0.5 * MON_ATK_BUFF * _rp),
       def:   Math.floor(baseMonster.baseDef * combined * 0.5 * MON_DEF_BUFF * _rp),
       speed: Math.round((80 + floor * 2) * MON_SPD_BUFF)
@@ -215,7 +237,7 @@ function scaleMonsterForFloor(baseMonster, playerLevel, floor, severity = 1) {
   };
 }
 
-function scaleBossForFloor(bossDef, playerLevel, floor, severity = 1) {
+function scaleBossForFloor(bossDef, playerLevel, floor, severity = 1, members = null) {
   const levelMult  = 1 + (playerLevel - 1) * 0.05; // Push #96h-f
   const isFinal    = floor === 20;
   const finalMult  = isFinal ? 1.8 : 1;
@@ -224,6 +246,8 @@ function scaleBossForFloor(bossDef, playerLevel, floor, severity = 1) {
   const hp  = Math.floor(bossDef.baseHp  * levelMult * finalMult * floorMult * sev * 0.45 * MON_HP_BUFF);
   const atk = Math.floor(bossDef.baseAtk * levelMult * finalMult * floorMult * sev * 0.45 * MON_ATK_BUFF);
   const def = Math.floor(bossDef.baseDef * levelMult * finalMult * floorMult * sev * 0.45 * MON_DEF_BUFF);
+  const team = _partyBudget(members, floor, true);
+  const balancedHp = Math.max(hp, team?.targetHp || 0);
   return {
     name: bossDef.name,
     emoji: bossDef.emoji,
@@ -234,7 +258,7 @@ function scaleBossForFloor(bossDef, playerLevel, floor, severity = 1) {
     isFinalBoss: isFinal,
     isElite: false,
     abilities: [...bossDef.abilities, 'Regenerate', (() => { try { return require('../utils/MonsterSkillFX').trickSkillFor(bossDef).name; } catch (e) { return 'Pack Howl'; } })(), (() => { try { return require('../utils/MonsterSkillFX').blindSkillFor(bossDef).name; } catch (e) { return 'Dirt Flick'; } })()], // Push #96d · #96h-j bosses always carry a blinding skill
-    stats: { hp, maxHp: hp, atk, def, speed: Math.round((100 + floor) * MON_SPD_BUFF) },
+    stats: { hp: balancedHp, maxHp: balancedHp, atk, def, speed: Math.round((100 + floor) * MON_SPD_BUFF) },
     statusEffects: []
   };
 }
@@ -278,7 +302,7 @@ class DungeonManager {
     const idx  = Math.min(Math.floor((floor - 1) / 4), pool.length - 1);
     const vari = floor % pool.length;
     const sev = members ? partySeverity(members) : 1;
-    const m = scaleMonsterForFloor(pool[(idx + vari) % pool.length], playerLevel, floor, sev);
+    const m = scaleMonsterForFloor(pool[(idx + vari) % pool.length], playerLevel, floor, sev, members);
     m.severity = sev;
     return m;
   }
@@ -289,7 +313,7 @@ class DungeonManager {
     const bossDef = dtype.floorBosses[floor];
     if (!bossDef) return null;
     const sev = members ? partySeverity(members) : 1;
-    const b = scaleBossForFloor(bossDef, playerLevel, floor, sev);
+    const b = scaleBossForFloor(bossDef, playerLevel, floor, sev, members);
     b.severity = sev;
     return b;
   }
@@ -384,4 +408,7 @@ class DungeonManager {
 }
 
 module.exports = DungeonManager;
-module.exports.DUNGEON_TYPES = DUNGEON_TYPES;module.exports._scaleMonsterForFloor = scaleMonsterForFloor; // Push #88n: test hook
+module.exports.DUNGEON_TYPES = DUNGEON_TYPES;
+module.exports._scaleMonsterForFloor = scaleMonsterForFloor;
+module.exports._scaleBossForFloor = scaleBossForFloor;
+module.exports._partyBudget = _partyBudget;

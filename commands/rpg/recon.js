@@ -83,29 +83,61 @@ module.exports = {
       }, { quoted: msg });
     }
 
-    // ── Parse "<Class>|<quality>" customization (last arg containing '|' or a bare class/number) ──
+    // ── Parse "<Class>|<quality>" (multi-word classes supported) ──────────────
+    // Accepts every shape an owner actually types:
+    //   /recon @p Crimson Empress|100        /recon @p crimson empress 100
+    //   /recon @p "Crimson Empress"|100      /recon @p Saiyan|95
+    //   /recon @p 100                        /recon Hunter Name Crimson Empress|100
+    // The tail is read as "<class>|<quality>", "<class> <quality>" or a bare
+    // quality. The class phrase is resolved through ClassSystem.resolveClassName
+    // (case-insensitive, aliases) before it ever reaches reconClass.
     let pinClass = null, pinQuality = null;
+    let nameArgs = args;
     {
-      const spec = args.find(a => a && a.includes('|'));
-      let rest = args;
-      if (spec) {
-        const [c, q] = spec.split('|');
-        if (c && c.trim()) pinClass = c.trim();
-        if (q && q.trim()) pinQuality = Number(q.trim());
-        rest = args.filter(a => a !== spec);
-      } else if (args.length > 1 || (args.length === 1 && (ctx?.mentionedJid?.[0] || ctx?.participant))) {
-        // "/recon @p Mage" or "/recon @p 95" (target comes from mention/reply)
-        const tail = args[args.length - 1];
-        if (/^\d{1,3}$/.test(tail)) { pinQuality = Number(tail); rest = args.slice(0, -1); }
-        else if (CS0.ALL_CLASSES.some(n => n.toLowerCase() === String(tail).toLowerCase()) && !String(tail).startsWith('@')) { pinClass = tail; rest = args.slice(0, -1); }
+      const hasTarget = !!(ctx?.mentionedJid?.[0] || ctx?.participant);
+      const words = args.filter(a => a && !String(a).startsWith('@'));
+      const specText = words.join(' ').replace(/\s+/g, ' ').trim();
+      let classText = specText;
+      if (specText) {
+        let m;
+        if ((m = specText.match(/^(.*?)\|+\s*(\d{1,3})\s*$/))) { classText = m[1]; pinQuality = Number(m[2]); }
+        else if ((m = specText.match(/^(.*\S)\s+(\d{1,3})$/)) && !/^\d+$/.test(specText)) { classText = m[1]; pinQuality = Number(m[2]); }
+        else if (/^\d{1,3}$/.test(specText)) { classText = ''; pinQuality = Number(specText); }
       }
-      args = rest.filter(a => !a.startsWith('@') || true);
+      classText = String(classText || '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
+
+      const resolve = (t) => {
+        if (!t) return null;
+        try { const hit = CS0.resolveClassName ? CS0.resolveClassName(t) : null; if (hit) return hit; } catch (e) {}
+        const lc = String(t).toLowerCase();
+        const pool = [].concat(CS0.ALL_CLASSES || [], CS0.EXCLUSIVE_CLASSES || []);
+        return pool.find(n => String(n).toLowerCase() === lc) || null;
+      };
+
+      if (classText) {
+        if (hasTarget) {
+          // A mention/reply already names the hunter — the whole phrase is the class.
+          pinClass = resolve(classText) || classText;
+        } else {
+          // No mention: the longest trailing phrase that resolves to a class wins,
+          // everything before it is the hunter's name ("Hunter Name Crimson Empress|100").
+          const ws = classText.split(' ');
+          for (let n = Math.min(4, ws.length); n >= 1 && !pinClass; n--) {
+            const cand = ws.slice(ws.length - n).join(' ');
+            const hit = resolve(cand);
+            if (hit) { pinClass = hit; nameArgs = ws.slice(0, ws.length - n); }
+          }
+          if (!pinClass) nameArgs = ws; // no class in the text → treat it all as the name
+        }
+      }
       if (pinQuality != null && !(pinQuality >= 1 && pinQuality <= 100)) {
         return sock.sendMessage(chatId, { text: `❌ Quality must be 1-100.` }, { quoted: msg });
       }
+      // Normalise an unresolved phrase so the error message shows what was typed.
+      if (pinClass && !resolve(pinClass)) pinClass = String(pinClass).trim();
     }
 
-    const found = findPlayer(db, args, ctx);
+    const found = findPlayer(db, nameArgs, ctx);
     if (!found) {
       return sock.sendMessage(chatId, { text: `❌ Tag, reply to, or name the player.\nUsage: /recon @player` }, { quoted: msg });
     }
@@ -126,7 +158,7 @@ module.exports = {
     player._reconUndo = { at: Date.now(), by: sender, data: snapshot(player) };
     // Class-only pin keeps the player's existing quality (only a random roll or an explicit |q changes it).
     const keepQ = (pinClass && pinQuality == null) ? (player.classQuality || null) : null;
-    const res = CS.reconClass(player, { className: pinClass || undefined, quality: pinQuality != null ? pinQuality : (keepQ || undefined), db, jid });
+    const res = CS.reconClass(player, { className: pinClass || undefined, quality: pinQuality != null ? pinQuality : (keepQ || undefined), db, jid, allowExclusive: (CS0.resolveClassName ? CS0.resolveClassName(pinClass) : pinClass) === 'Crimson Empress' });
     if (!res.success) { if (_prevUndo) player._reconUndo = _prevUndo; else delete player._reconUndo; return sock.sendMessage(chatId, { text: `❌ ${res.error}` }, { quoted: msg }); }
 
     // Push #103k (BUG-147, owner re-report): the energy NAME / colour / cap always follow the NEW class, whatever path reconClass took.

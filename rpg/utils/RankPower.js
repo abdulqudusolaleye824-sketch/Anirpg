@@ -1,9 +1,10 @@
 'use strict';
 // Push #103h (owner): the AWAKENING rank multiplies a hunter's base HP / ATK / DEF / Magic Power.
-// Ratios set by the owner: D = 2×E, C = 2×D, B = 1.75×C, A = 1.75×B, S = 3.5×A (SS = 1.5×S).
-// Applied as a LAYER in StatAllocationSystem.applyAllocationsToStats (stats = round(base × mult) + allocations),
-// so baseStats stay untouched and the layer is idempotent and reversible.
-const MULT = { F: 1, E: 1, D: 2, C: 4, B: 7, A: 12.25, S: 42.875, SS: 64.31, National: 64.31, Beyond: 64.31 };
+// Smooth rank ladder: upper ranks remain decisively stronger, but do not turn
+// every level, upgrade, and gear point into a 40–64× multiplier.
+// E 1× → D 1.4× → C 1.9× → B 2.7× → A 3.8× → S 5.5× → SS 7.5×.
+// Applied only to core rank-scaled stats; rank advantage is preserved.
+const MULT = { F: 1, E: 1, D: 1.4, C: 1.9, B: 2.7, A: 3.8, S: 5.5, SS: 7.5, National: 9, Beyond: 10.5 };
 const STATS = ['hp', 'atk', 'def', 'magicPower'];
 function rankOf(p) {
   const r = String((p && (p.awakenRank || p.hunterRank || p.rank)) || 'E').toUpperCase().replace(/-?RANK$/, '').trim();

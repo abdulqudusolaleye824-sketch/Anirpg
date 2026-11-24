@@ -1,0 +1,20 @@
+'use strict';
+const assert=require('assert');
+const ClassSystem=require('./ClassSystem');
+const SC=require('./SkillCatalog');
+const DS=require('./DomainSystem');
+const p={class:'Crimson Empress',classBase:'Crimson Empress',classQuality:100,level:100,stats:{maxHp:100000,hp:100000,atk:10000,def:5000,speed:500,maxEnergy:1000,energy:1000},domain:{class:'Crimson Empress',level:24,name:'Blood Throne'}};
+const roster=SC.getRoster(p);
+assert.strictEqual(roster.length,26);
+assert.ok(roster.every(s=>String(s.description||'').length>80), 'every skill needs its own effect description');
+assert.strictEqual(new Set(roster.map(s=>String(s.description).split(' Unlock Level')[0])).size,26,'skill effect descriptions must be individually authored');
+const over=roster.find(s=>s.name==='Blood Overdrive');
+assert.ok(over && over.crimsonTransformation && over.formName==='Blood Overdrive','Blood Overdrive must be explicitly tagged as a transformation');
+assert.ok(/transformation/i.test(over.description));
+const animated=['Crimson Consumption','Crimson Bloodstorm',"Empress\'s Hand of Onslaught","Empress\'s Final Decree",'Sanguine Cataclysm','Imperial Mark','Crimson Shackles','Sanguine Harvest','Blood Miasma','Crown of Diminished Fate','Decree of Eternal Subjugation','Crown of Carnage'];
+for(const name of animated){const s=roster.find(x=>x.name===name);assert.ok(s&&s.animation&&s.animation.includes('!'),`${name} needs its guide-specific animation prompt`);}
+assert.strictEqual(roster.filter(s=>s.animation).length,animated.length,'only skills with an animation in the supplied guide should carry one');
+const lines=DS.describe(p).join('\n');
+for(const name of ['Blood Extraction','Crimson Execution','Bloodline Supremacy','Eternal Blood Reservoir','Crimson Affliction','Sovereign Recovery']) assert.ok(lines.includes(name),`missing unique domain mechanic: ${name}`);
+assert.ok(ClassSystem.CLASS_DATA['Crimson Empress'].domain.desc.length>100);
+console.log('✅ Crimson skill, transformation, and domain effect descriptions are unique and exposed');

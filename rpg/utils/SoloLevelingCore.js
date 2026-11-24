@@ -19,7 +19,7 @@ const AWAKENING_RANKS = {
   D: {
     label: 'D-Rank', emoji: '🟤', color: 'brown',
     gateAccess: ['F', 'E', 'D'],
-    statMultiplier: 1.3,
+    statMultiplier: 1.4,
     spawnChance: 0.32, // 32% (Push #96h-z8)
     baseStats: { hp: 110, atk: 12, def: 8, speed: 95, maxEnergy: 100 },
     description: 'Below-average awakeners. Still weak, but more potential.',
@@ -28,7 +28,7 @@ const AWAKENING_RANKS = {
   C: {
     label: 'C-Rank', emoji: '🔵', color: 'blue',
     gateAccess: ['F', 'E', 'D', 'C'],
-    statMultiplier: 1.7,
+    statMultiplier: 1.9,
     spawnChance: 0.30, // 30% (Push #96h-z8)
     baseStats: { hp: 150, atk: 18, def: 12, speed: 100, maxEnergy: 120 },
     description: 'Mid-tier awakeners. Respected, but not feared.',
@@ -37,7 +37,7 @@ const AWAKENING_RANKS = {
   B: {
     label: 'B-Rank', emoji: '🟢', color: 'green',
     gateAccess: ['F', 'E', 'D', 'C', 'B'],
-    statMultiplier: 2.2,
+    statMultiplier: 2.7,
     spawnChance: 0.13, // 13% (Push #96h-z8)
     baseStats: { hp: 200, atk: 26, def: 18, speed: 108, maxEnergy: 145 },
     description: 'Above-average awakeners. Known by name in the industry.',
@@ -46,7 +46,7 @@ const AWAKENING_RANKS = {
   A: {
     label: 'A-Rank', emoji: '🟡', color: 'gold',
     gateAccess: ['F', 'E', 'D', 'C', 'B', 'A'],
-    statMultiplier: 3.0,
+    statMultiplier: 3.8,
     spawnChance: 0.029, // 2.9% (Push #96h-z8: A-rank is rare again — was 19.9%)
     baseStats: { hp: 280, atk: 38, def: 28, speed: 118, maxEnergy: 175 },
     description: 'Elite awakeners. Roughly 20% of hunters.',
@@ -55,7 +55,7 @@ const AWAKENING_RANKS = {
   S: {
     label: 'S-Rank', emoji: '🔴', color: 'red',
     gateAccess: ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'DISASTER'],
-    statMultiplier: 4.5,
+    statMultiplier: 5.5,
     spawnChance: 0.001, // 0.1% (Push #68: registration S-rank nerf — was 3%)
     baseStats: { hp: 420, atk: 62, def: 45, speed: 135, maxEnergy: 220 },
     description: 'The pinnacle of human potential. Feared by all. Known by few.',
@@ -66,7 +66,7 @@ const AWAKENING_RANKS = {
   SS: {
     label: 'SS-Rank', emoji: '💠', color: 'prismatic',
     gateAccess: ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS'],
-    statMultiplier: 6.0,
+    statMultiplier: 7.5,
     spawnChance: 0,
     baseStats: { hp: 630, atk: 93, def: 68, speed: 160, maxEnergy: 330 },
     description: 'Beyond the pinnacle. There is no ceiling here — only the owner\'s hand can lift a hunter this high.',

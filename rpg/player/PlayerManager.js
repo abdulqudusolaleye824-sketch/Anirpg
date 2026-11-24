@@ -919,12 +919,16 @@ class PlayerManager {
 
   static applyLevelUp(player) {
     player.level++;
-    player.stats.maxHp += 10;
-    player.stats.hp = Math.min(require('../utils/GearSystem').effectiveMaxHp(player), player.stats.hp + 10);
-    player.stats.maxEnergy += 5;
-    player.stats.energy = Math.min(player.stats.maxEnergy, player.stats.energy + 5);
-    player.stats.atk += 3;
-    player.stats.def += 2;
+    // Same gain table + layer stack as LevelUpManager and the boot catch-up.
+    try { require('../utils/StatScaling').applyLevelGains(player, 1); }
+    catch (e) {
+      player.stats.maxHp += 10;
+      player.stats.hp = Math.min(require('../utils/GearSystem').effectiveMaxHp(player), player.stats.hp + 10);
+      player.stats.maxEnergy += 5;
+      player.stats.energy = Math.min(player.stats.maxEnergy, player.stats.energy + 5);
+      player.stats.atk += 3;
+      player.stats.def += 2;
+    }
 
     // Auto-upgrade weapon based on level
     const className = typeof player.class === 'string' ? player.class : player.class?.name;

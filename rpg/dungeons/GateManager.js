@@ -170,8 +170,10 @@ function buildGateMonsters(rank, floors, strengthPct = 100, bossName = null) {
   // Push #88z: elites carry exactly 2× the stats of the monsters on the floor
   // BEFORE the boss floor (average of that floor) and use NO skills — no
   // status effects, pure stats.
-  const topTier = Math.max(...pool.map(m => m.tier || 1));
-  const eliteBase = pool.filter(m => (m.tier || 1) >= Math.max(1, topTier - 1));
+  const _maxTier = strengthPct >= 95 ? 5 : strengthPct >= 85 ? 4 : strengthPct >= 70 ? 3 : 2;
+  const _strengthPool = pool.filter(m => (m.tier || 1) <= _maxTier);
+  const topTier = Math.max(..._strengthPool.map(m => m.tier || 1));
+  const eliteBase = _strengthPool.filter(m => (m.tier || 1) >= Math.max(1, topTier - 1));
   const prevFloor = Math.max(1, floors - 1);
   const prev = monsters.filter(m => m.floor === prevFloor && !m.elite);
   const avg = (k) => prev.length ? prev.reduce((a, m) => a + (Number(m[k]) || 0) / (k === 'maxHp' ? (m.packScale || 1) : 1), 0) / prev.length : 0; // Push #103k: elites ignore the pack HP budget

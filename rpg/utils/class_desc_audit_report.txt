@@ -1,0 +1,155 @@
+CLASS DESCRIPTION AUDIT — 102 finding(s) across 25 class(es)
+
+Archer (4)
+  • [grammar] Eagle Eye: no terminal punctuation
+  • [grammar] Barrage: no terminal punctuation
+  • [grammar] Hunter's Mark: no terminal punctuation
+  • [grammar] Venom Arrow: no terminal punctuation
+
+Knight (2)
+  • [grammar] Fortress Stance: no terminal punctuation
+  • [grammar] Counterguard: no terminal punctuation
+
+Mage (3)
+  • [grammar] Arcane Burst: no terminal punctuation
+  • [grammar] Mana Shield: no terminal punctuation
+  • [grammar] Spell Surge: no terminal punctuation
+
+Monk (3)
+  • [grammar] Inner Peace: no terminal punctuation
+  • [grammar] Iron Palm: no terminal punctuation
+  • [grammar] Balance: no terminal punctuation
+
+Rogue (3)
+  • [grammar] Shadowstep: no terminal punctuation
+  • [grammar] Evasion: no terminal punctuation
+  • [grammar] Hemorrhage: no terminal punctuation
+
+Shaman (5)
+  • [grammar] Spirit Link: no terminal punctuation
+  • [grammar] Hex: no terminal punctuation
+  • [grammar] Ancestral Wrath: no terminal punctuation
+  • [grammar] Serpent Venom: no terminal punctuation
+  • [grammar] Spirit Ward: no terminal punctuation
+
+Warlord (4)
+  • [grammar] War Cry: no terminal punctuation
+  • [grammar] Cleave: no terminal punctuation
+  • [grammar] Iron Will: no terminal punctuation
+  • [grammar] Scorched Earth: no terminal punctuation
+
+Warrior (3)
+  • [grammar] Battle Cry: no terminal punctuation
+  • [grammar] Shield Bash: no terminal punctuation
+  • [grammar] Iron Resolve: no terminal punctuation
+
+Assassin (4)
+  • [grammar] Death Mark: no terminal punctuation
+  • [grammar] Vanish: no terminal punctuation
+  • [grammar] Backstab: no terminal punctuation
+  • [grammar] Toxic Edge: no terminal punctuation
+
+BloodKnight (3)
+  • [grammar] Crimson Blade: no terminal punctuation
+  • [grammar] Blood Armor: no terminal punctuation
+  • [grammar] Hemorrhage: no terminal punctuation
+
+Elementalist (3)
+  • [grammar] Elemental Burst: no terminal punctuation
+  • [grammar] Storm Shield: no terminal punctuation
+  • [grammar] Elemental Mastery: no terminal punctuation
+
+Necromancer (4)
+  • [grammar] Corpse Explosion: no terminal punctuation
+  • [grammar] Soul Drain: no terminal punctuation
+  • [grammar] Bone Wall: no terminal punctuation
+  • [grammar] Grave Chill: no terminal punctuation
+
+Paladin (3)
+  • [grammar] Holy Strike: no terminal punctuation
+  • [grammar] Divine Shield: no terminal punctuation
+  • [grammar] Aura of Purity: no terminal punctuation
+
+Ranger (2)
+  • [grammar] Aimed Shot: no terminal punctuation
+  • [grammar] Tracking: no terminal punctuation
+
+SpellBlade (3)
+  • [grammar] Spell Edge: no terminal punctuation
+  • [grammar] Arcane Blade: no terminal punctuation
+  • [grammar] Mana Slash: no terminal punctuation
+
+DragonKnight (3)
+  • [grammar] Dragon Roar: no terminal punctuation
+  • [grammar] Dragon Strike: no terminal punctuation
+  • [grammar] Scale Armor: no terminal punctuation
+
+Healer (12)
+  • [grammar] Healing Light: no terminal punctuation
+  • [grammar] Purify: no terminal punctuation
+  • [grammar] Renew: no terminal punctuation
+  • [grammar] Sanctuary: no terminal punctuation
+  • [grammar] Divine Grace: no terminal punctuation
+  • [grammar] Mass Renewal: no terminal punctuation
+  • [grammar] Blessed Shield: no terminal punctuation
+  • [grammar] Aura of Light: no terminal punctuation
+  • [grammar] Mana Spring: no terminal punctuation
+  • [grammar] Rebirth: no terminal punctuation
+  • [grammar] Blessed Touch: no terminal punctuation
+  • [grammar] Sanctified Soul: no terminal punctuation
+
+ShadowDancer (3)
+  • [grammar] Shadow Step: no terminal punctuation
+  • [grammar] Umbral Slash: no terminal punctuation
+  • [grammar] Shade Form: no terminal punctuation
+
+Summoner (3)
+  • [grammar] Summon Shade: no terminal punctuation
+  • [grammar] Pack Tactics: no terminal punctuation
+  • [grammar] Spirit Surge: no terminal punctuation
+
+Berserker (10)
+  • [grammar] Rage: no terminal punctuation
+  • [grammar] Savage Cleave: no terminal punctuation
+  • [grammar] Earthquake Slam: no terminal punctuation
+  • [grammar] Crimson Cyclone: no terminal punctuation
+  • [grammar] Terror Howl: no terminal punctuation
+  • [grammar] War Shout: no terminal punctuation
+  • [grammar] Bone Breaker: no terminal punctuation
+  • [grammar] Last Breath: no terminal punctuation
+  • [grammar] Blood Frenzy: no terminal punctuation
+  • [grammar] Unbreakable Will: no terminal punctuation
+
+Chronomancer (4)
+  • [grammar] Rewind: no terminal punctuation
+  • [grammar] Haste: no terminal punctuation
+  • [grammar] Entropy Bolt: no terminal punctuation
+  • [grammar] Temporal Edge: no terminal punctuation
+
+Devourer (3)
+  • [grammar] Consume: no terminal punctuation
+  • [grammar] Void Maw: no terminal punctuation
+  • [grammar] Abyssal Hide: no terminal punctuation
+
+Phantom (4)
+  • [grammar] Phase Shift: no terminal punctuation
+  • [grammar] Soul Rend: no terminal punctuation
+  • [grammar] Phantom Mark: no terminal punctuation
+  • [grammar] Wraith Venom: no terminal punctuation
+
+Senku (8)
+  • [grammar] Nitro Burst: no terminal punctuation
+  • [grammar] 10 Billion%: no terminal punctuation
+  • [grammar] Stone Formula: no terminal punctuation
+  • [grammar] Revival Serum: no terminal punctuation
+  • [grammar] Senku Overdrive: no terminal punctuation
+  • [grammar] Perseus Cannon: no terminal punctuation
+  • [grammar] Immortal Formula: no terminal punctuation
+  • [grammar] 10 Billion% Resolve: no terminal punctuation
+
+Monster (3)
+  • [grammar] Primal Strike: no terminal punctuation
+  • [grammar] Monster Roar: no terminal punctuation
+  • [grammar] Mutant Physiology: no terminal punctuation
+
+By kind: {"grammar":102}

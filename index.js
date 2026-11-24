@@ -404,6 +404,7 @@ const fs_sync = require('fs');
 
 // Initialize database
 let database = { users: {}, banlist: {}, dailyQuests: {}, botMods: [], botOwners: [] };
+let _classPowerBootMigration = false;
 const loadDatabase = (memDoc = null) => {
   try {
     if (memDoc || fs.existsSync(DB_PATH)) {
@@ -418,7 +419,9 @@ const loadDatabase = (memDoc = null) => {
       }
       if (!database.users || typeof database.users !== 'object') database.users = {};
 
+      const _magicBefore = Object.fromEntries(Object.entries(database.users).map(([id,p]) => [id, JSON.stringify([p?.stats?.magicPower, p?.baseStats?.magicPower, p?.classBonusApplied?.bonuses?.magicPower])]));
       PlayerMigration.migrateAllPlayers(database);
+      _classPowerBootMigration = Object.entries(database.users).some(([id,p]) => _magicBefore[id] !== JSON.stringify([p?.stats?.magicPower, p?.baseStats?.magicPower, p?.classBonusApplied?.bonuses?.magicPower]));
       try { const _ps = require('./rpg/utils/ProGuard').sweep(database); if (_ps) console.log(`💎 ProGuard: stripped lapsed Pro perks from ${_ps} players`); } catch (e) {}
       // Push #88e: one-shot cap — every player's health potions + pet food → 3 units each.
       try { const _pc = require('./rpg/utils/PotionTiers').capAllPlayers(database); if (_pc.done && !_pc.already) console.log(`🧪 Potion/pet-food cap (3 each) applied to ${_pc.touched} players`); } catch (e) { console.error('potion cap:', e.message); }
@@ -471,8 +474,6 @@ const loadDatabase = (memDoc = null) => {
           if (player.xp >= xpNeeded) {
             player.level++;
             player.xp -= xpNeeded;
-            player.stats.maxHp += 10;
-            player.stats.hp = Math.min(player.stats.maxHp, player.stats.hp + 10);
 
             if (player.stats.maxMana !== undefined && player.stats.maxEnergy === undefined) {
               player.stats.maxEnergy = player.stats.maxMana;
@@ -481,15 +482,23 @@ const loadDatabase = (memDoc = null) => {
               delete player.stats.maxMana;
             }
 
-            player.stats.maxEnergy += 5;
-            player.stats.energy = Math.min(player.stats.maxEnergy, player.stats.energy + 5);
-            player.stats.atk += 3;
-            player.stats.def += 2;
+            // ONE gain table for every level-up path (StatScaling.LEVEL_GAINS),
+            // written to the pure base then rebuilt through rank/class layers.
+            // The old +10 HP / +3 ATK / +2 DEF here touched `stats` only, so the
+            // next rebuild (applyAllocationsToStats) WIPED them — that was the
+            // "stats go down when I level" report.
+            try { require('./rpg/utils/StatScaling').applyLevelGains(player, 1); }
+            catch (e) { player.stats.maxHp += 10; player.stats.hp = Math.min(player.stats.maxHp, player.stats.hp + 10); player.stats.maxEnergy += 5; player.stats.atk += 3; player.stats.def += 2; }
             leveled = true;
           } else {
             break;
           }
         }
+
+        // One-time stat reconciliation (StatScaling): rebuild the canonical
+        // base→rank→class→allocation stack and never lower a live stat that a
+        // legacy build had inflated. Runs once per hunter (statSyncedV1).
+        try { require('./rpg/utils/StatScaling').reconcile(player); } catch (e) {}
 
         if (player.pvpElo    === undefined) player.pvpElo    = 1000;
         if (player.pvpWins   === undefined) player.pvpWins   = 0;
@@ -1681,6 +1690,7 @@ async function startup() {
   // Push #31: baseline for the write-path guard below.
   try { _bootUsers = Object.keys(database.users || {}).length; _bootAt = Date.now(); } catch {}
   _dbReady = true;
+  if (_classPowerBootMigration) { _classPowerBootMigration = false; saveDatabase(); console.log('✨ Class-power stat normalization queued for persistence'); }
   // Push #32: snapshot both mirrors at boot (before anything can mutate them).
   try { if (mongoDoc) writeDbSnapshot('boot-mongo', mongoDoc); } catch {}
   try { if (jsonDoc) writeDbSnapshot('boot-json', jsonDoc); } catch {}
@@ -1770,6 +1780,7 @@ async function startup() {
     try { const r = require('./rpg/utils/Migrations103h').runRankPowerAlloc(getDatabase()); if (r) { console.log(`🏅 Migrations103j: allocations re-scaled for ${r} hunter(s)`); saveDatabase(); } } catch (e) { console.error('[migrations] alloc rank:', e.message); }
     try { const r = require('./rpg/utils/Migrations103h').runRankPower(getDatabase()); if (r) { console.log(`🏅 Migrations103h: rank power layer applied to ${r} hunter(s)`); saveDatabase(); } } catch (e) { console.error('Migrations103h rankPower failed:', e && e.message); }
     try { const r = require('./rpg/utils/Migrations104a').apply(getDatabase()); if (r.changed) { console.log(`📈 Migrations104a: doubled progression gains for ${r.changed} players (${r.levelsBackfilled} level advances backfilled; ${r.skipped} skipped)`); saveDatabase(); } } catch (e) { console.error('Migrations104a progression rebalance failed:', e && e.message); }
+    try { const r = require('./rpg/utils/Migrations104c').run(getDatabase()); if (!r.already) { console.log(`📈 Migrations104c: rank/level baselines normalized for ${r.normalized} stat(s) across ${r.changed} hunter(s); ${r.skipped} skipped`); saveDatabase(); } } catch (e) { console.error('Migrations104c allocation/rank progression failed:', e && e.message); }
     try { const r = require('./rpg/utils/Migrations102h').run(getDatabase()); if (r) { console.log(`🛠️ restored ${r} worn-away weapon(s) (BUG-075/086)`); saveDatabase(); } } catch (e) {} // Push #102h
     try { const n = GateManager.sweepStale(getDatabase()) + _docDiet(); if (n) { console.log(`🧹 document diet: ${n} item(s) removed`); saveDatabase(); } } catch (e) {}
     setInterval(() => { try { if (GateManager.sweepStale(getDatabase()) + _docDiet()) saveDatabase(); } catch (e) {} }, 10 * 60 * 1000).unref?.();

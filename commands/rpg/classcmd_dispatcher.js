@@ -92,6 +92,28 @@ ${FRAME}` + (pro ? '' : `\n${UI.upsell()}`)
     // ── 3. No skill specified → show class skills menu ──────────
     // Push #101: the WHOLE phrase is the skill name ("/cast Toxic Serpent Roar" used to resolve only "Toxic" → first prefix match → wrong skill).
     const skillName = args.filter(a => !/^@/.test(String(a))).join(' ').trim();
+    // Saiyan forms share /ki with class skills; accept explicit form names and Revert.
+    if (className === 'Saiyan Warrior' && skillName) {
+      try {
+        const SS = require('../../rpg/utils/SaiyanSystem');
+        const revert = /^(?:revert|ki revert)$/i.test(skillName.trim());
+        const form = SS.findForm(skillName.replace(/^ki\s+/i, '').trim());
+        if (revert || form) {
+          if (!checkInBattle(player, db)) return sock.sendMessage(chatId, { text: '❌ Saiyan forms can only be changed during an active battle.' }, { quoted: msg });
+          const previousForm=player.saiyanForm;
+          const result = revert ? SS.revert(player) : SS.cast(player, form.name);
+          if (!result.ok) return sock.sendMessage(chatId, { text: `❌ ${result.error}` }, { quoted: msg });
+          if (!revert) { try { require('../../rpg/utils/RegenManager').markCombatAction(player); } catch (e) {} }
+          saveDatabase();
+          const statLine = `📊 ATK ${Number(player.stats.atk || 0).toLocaleString()} · 🛡️ DEF ${Number(player.stats.def || 0).toLocaleString()} · 💨 SPD ${Number(player.stats.speed || 0).toLocaleString()} · ❤️ ${Number(player.stats.hp || 0).toLocaleString()}/${Number(player.stats.maxHp || 0).toLocaleString()}`;
+          const kiLine = `💢 Current Ki: ${player.stats.energy}/${player.stats.maxEnergy || 100}.`;
+          const line = revert
+            ? `🌌 The ki settles. *${previousForm || 'Saiyan form'}* fades away${result.aftermath ? ` — WEAKEN ${result.aftermath.weaken} turns, BLEED ${result.aftermath.bleed} turns` : ''}.\n${statLine}`
+            : `${previousForm && previousForm !== result.form.name ? `🔄 *${previousForm}* is left behind.\n` : ''}${SS.transformationLine(result.form, player.name)}\n${result.stacked ? `💥 KAIOKEN STACKED ×2 on *${result.on}*!\n` : result.unstacked ? `💢 Kaioken released.\n` : ''}${statLine}\n${kiLine}`;
+          return sock.sendMessage(chatId, { text: line }, { quoted: msg });
+        }
+      } catch (e) { console.error('[Saiyan forms]', e); return sock.sendMessage(chatId, { text: '❌ Saiyan form action failed safely; no transformation was applied.' }, { quoted: msg }); }
+    }
     if (!skillName) {
       return showClassSkillMenu(sock, msg, player, className);
     }

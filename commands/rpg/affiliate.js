@@ -23,12 +23,18 @@ function normaliseJid(jid) {
 function currentAffiliation(db, jid) {
   try {
     const n = normaliseJid(jid);
-    for (const a of Object.values(db.affiliates || {})) if (a && a.jid && normaliseJid(a.jid) === n && a.guildName) return a;
+    for (const [key,a] of Object.entries(db.affiliates || {})) {
+      if (!a || !a.jid || normaliseJid(a.jid) !== n || !a.guildName) continue;
+      // Ignore and prune orphaned affiliate records from deleted/renamed-away guilds.
+      if (!CM.findGuild(db,a.guildName)) { delete db.affiliates[key]; continue; }
+      return a;
+    }
   } catch (e) {}
   return null;
 }
 
 module.exports = {
+  currentAffiliation,
   name: 'affiliate',
   aliases: ['aff'],
   description: '🤝 Manage guild affiliates & hire party affiliates',

@@ -295,8 +295,14 @@ function effectiveMaxHp(player) {
   try { w = player.weapon?.hp || 0; } catch (e) {}
   try { gift = require('./PetManager').lastGiftMultiplier(player) || 1; } catch (e) {}
   let aura = 1; try { aura = require('./AuraSystem').AuraSystem.hpMult(player) || 1; } catch (e) {} // Push #96f: aura title HP%
-  const pas = 1 + passivePct(player, 'hp') / 100; // Push #103b: "Max HP +15%" passives (Druid Primal Harmony …)
-  return Math.max(1, Math.floor(((player.stats.maxHp || 100) + g + t + w) * gift * aura * pas));
+  const cls=player.class&&typeof player.class==='object'?(player.class.name||player.class.className):player.class;
+  const isSaiyan=String(cls||'').toLowerCase()==='saiyan warrior';
+  // Elite Bloodline is a class-level passive; avoid counting it twice if its rune
+  // is also present in the player's learned-passive array.
+  const learnedPct=Math.max(0,passivePct(player,'hp')-(isSaiyan?20:0));
+  const pas = 1 + learnedPct / 100;
+  const saiHP=isSaiyan?1.20:1;
+  return Math.max(1, Math.floor(((player.stats.maxHp || 100) + g + t + w) * gift * aura * pas * saiHP));
 }
 // Push #103b: cheap text read of unlocked passives for "Max HP +N%" / "Max energy +N%" (no engine recursion).
 function passivePct(player, kind) {

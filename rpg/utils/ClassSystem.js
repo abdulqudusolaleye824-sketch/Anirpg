@@ -96,6 +96,7 @@ function hardcodedClassFor(player) {
 const CLASSES_DIR = path.join(__dirname, '..', 'classes');
 
 const TIERS = ['common', 'rare', 'epic', 'legendary', 'divine', 'monster'];
+const CUSTOM_DIR = path.join(CLASSES_DIR, 'custom');
 
 /**
  * Load a single class file. Busts the require cache so updates
@@ -128,6 +129,16 @@ function buildClassData() {
         mod.rarity = tier;
         map[mod.name] = mod;
       }
+    }
+  }
+  // Curated classes are loadable for owner-authorized /recon pins, but remain
+  // outside the regular rarity tiers and random-awakening pool.
+  if (fs.existsSync(CUSTOM_DIR)) {
+    for (const file of fs.readdirSync(CUSTOM_DIR).filter(f => f.endsWith('.js'))) {
+      const full = path.join(CUSTOM_DIR, file);
+      delete require.cache[require.resolve(full)];
+      const mod = require(full);
+      if (mod && mod.name && !mod.id) { mod.rarity = mod.rarity || 'custom'; mod.customOnly = true; map[mod.name] = mod; }
     }
   }
   return map;
@@ -230,7 +241,15 @@ function isExclusiveClass(name) {
   return !!(d && (d.rarity === 'divine' || d.ownerOnly === true)) || name === 'Senku';
 }
 function rollableClasses() {
-  return ALL_CLASSES.filter(n => !isExclusiveClass(n));
+  return ALL_CLASSES.filter(n => !isExclusiveClass(n) && !(_CLASS_DATA[n] && _CLASS_DATA[n].customOnly));
+}
+
+function resolveClassName(name) {
+  const q = String(name || '').trim().toLowerCase();
+  if (!q) return null;
+  return ALL_CLASSES.find(n => n.toLowerCase() === q)
+    || ALL_CLASSES.find(n => Array.isArray(_CLASS_DATA[n]?.aliases) && _CLASS_DATA[n].aliases.some(a => String(a).toLowerCase() === q))
+    || null;
 }
 const MONSTER_AWAKEN_CHANCE = 0.02; // Push #96h-z8: Monster class is RARE — 2% of awakenings (was a flat 1-in-N share with every other class)
 function rollClassAwakening() {
@@ -251,6 +270,9 @@ function stripClassFromPlayer(player) {
   const base = player.classBase || (typeof player.class === 'string' ? player.class : player.class?.name);
   const data = base ? _CLASS_DATA[base] : null;
   const quality = player.classQuality || 100;
+  if (base === 'Saiyan Warrior') { try { require('./SaiyanSystem').removeClassState(player); } catch (e) {} }
+  // Crimson Empress: raid state, Blood clamp-back and domain tags leave with the class.
+  if (base === 'Crimson Empress') { try { delete player.crimsonEmpress; } catch (e) {} try { if (player.domain && player.domain.class === 'Crimson Empress') { player.domain.class = null; player.domain.name = null; } } catch (e) {} }
   if (data && player.stats) {
     for (const [stat, max] of Object.entries(data.maxBonuses || {})) {
       const bonus = applyQuality(max, quality);
@@ -284,8 +306,7 @@ function reconClass(player, opts = {}) {
   const oldName = player.classBase || (typeof player.class === 'string' ? player.class : player.class?.name) || null;
   // Validate pinned options BEFORE stripping so a typo never leaves a classless player.
   if (opts.className) {
-    const want = String(opts.className).toLowerCase();
-    const hit = ALL_CLASSES.find(n => n.toLowerCase() === want);
+    const hit = resolveClassName(opts.className);
     if (!hit) return { success: false, error: `Unknown class "${opts.className}". Valid: ${rollableClasses().join(', ')}` };
     if (isExclusiveClass(hit) && !opts.allowExclusive) return { success: false, error: `${hit} is an exclusive class and cannot be assigned.` };
   }
@@ -321,8 +342,7 @@ function reconClass(player, opts = {}) {
   // Push #87: mods may pin the class and/or quality (/recon @p <class>|<quality>).
   let className = pool[Math.floor(Math.random() * pool.length)];
   if (opts.className) {
-    const want = String(opts.className).toLowerCase();
-    const hit = ALL_CLASSES.find(n => n.toLowerCase() === want);
+    const hit = resolveClassName(opts.className);
     if (!hit) return { success: false, error: `Unknown class "${opts.className}". Valid: ${rollableClasses().join(', ')}` };
     if (isExclusiveClass(hit) && !opts.allowExclusive) return { success: false, error: `${hit} is an exclusive class and cannot be assigned.` };
     className = hit;
@@ -332,6 +352,8 @@ function reconClass(player, opts = {}) {
     if (!(q >= MIN_AWAKEN_QUALITY && q <= MAX_AWAKEN_QUALITY)) return { success: false, error: `Quality must be ${MIN_AWAKEN_QUALITY}-${MAX_AWAKEN_QUALITY}.` };
     player.classQuality = q; // applyClassToPlayer keeps a pre-set quality
   }
+  const _newData = _CLASS_DATA[className];
+  if (_newData && Number(_newData.qualityFixed) > 0) player.classQuality = Number(_newData.qualityFixed);
   applyClassToPlayer(player, className);
   player.class = player.class || className; // Monster branch sets variant name
   player.classBase = player.classBase || className;
@@ -401,6 +423,7 @@ function applyClassToPlayer(player, className) {
   // are mapped via ASSIGNED_CLASSES in SoloLevelingCore.js — we read the map
   // dynamically so the policy stays in one place).
   let quality = player.classQuality;
+  if (Number(data.qualityFixed) >= 1 && Number(data.qualityFixed) <= 100) { quality = Number(data.qualityFixed); player.classQuality = quality; }
   if (className === 'Monster' || player.monsterVariant) { quality = MAX_AWAKEN_QUALITY; player.classQuality = quality; } // Push #96h-d
   if (!quality) {
     quality = isPrivilegedAssignment(player, className)
@@ -432,7 +455,7 @@ function applyClassToPlayer(player, className) {
   player.classBonusApplied = { cls: className, quality, bonuses: _applied74, at: Date.now(), base: true };
   player.classPowerV74 = true;
   // Push #103k (BUG-147): the class's energy NAME/colour follow the class (a recon'd Necromancer → Monster kept "Mana"; it is "Primal").
-  try { const PMc = require('../player/PlayerManager'); const cd = (PMc.classDefinitions || {})[className]; if (cd && cd.energyType) { player.energyType = cd.energyType; player.energyColor = cd.energyColor || player.energyColor; } } catch (e) {}
+  try { const PMc = require('../player/PlayerManager'); const cd = (PMc.classDefinitions || {})[className] || data; if (cd && cd.energyType) { player.energyType = cd.energyType; player.energyColor = cd.energyColor || player.energyColor; } } catch (e) { if (data.energyType) { player.energyType = data.energyType; player.energyColor = data.energyColor || player.energyColor; } }
 
   // Assign class skills scaled by quality
   player.classSkills = (data.skills || []).map(skill => ({
@@ -444,6 +467,8 @@ function applyClassToPlayer(player, className) {
                   .replace(/{p\/(\d+)}/g, (_, d) => String(Math.floor(applyQuality(skill.maxPotency, quality) / parseInt(d)))),
     maxPotency: skill.maxPotency,
     quality,
+    unlockLevel: Number(skill.unlockLevel) || null,
+    guideIndex: Number(skill.guideIndex) || null,
   }));
   // Push #101: a Monster's awakening card must name the VARIANT's moves (Toxic Serpent Lunge…), not the
   // generic kit ("Primal Strike") — hunters typed the generic name and got "doesn't know the skill".
@@ -632,6 +657,7 @@ module.exports = {
 
   // Core functions
   hardcodedClassFor,
+  resolveClassName,
   rollClassAwakening, MONSTER_AWAKEN_CHANCE, rollableClasses, isExclusiveClass, stripClassFromPlayer, reconClass,
   rollMonsterVariant,
   ensureMonsterVariant,
@@ -656,5 +682,5 @@ module.exports = {
 
   // Utilities
   reload,
-  CLASSES_DIR,
+  CLASSES_DIR, CUSTOM_DIR,
 };

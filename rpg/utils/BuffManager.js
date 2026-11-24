@@ -5,7 +5,7 @@ const BUFF_DEFINITIONS = {
   xpBooster:   { name: 'XP Booster',       emoji: '✨', maxUses: 3,  effect: 'xpMult',    value: 1.5  },
   goldMult:    { name: 'Nexus Multiplier',   emoji: '💠', maxUses: 3,  effect: 'goldMult',  value: 2.0  },
   shieldScroll:{ name: 'Shield Scroll',     emoji: '🛡️', maxUses: 1,  effect: 'shield',    value: 1    },
-  mightElixir: { name: 'Elixir of Might',  emoji: '💪', maxUses: 5,  effect: 'atkBoost',  value: 20   },
+  mightElixir: { name: 'Elixir of Might',  emoji: '💪', maxUses: 5,  effect: 'atkBoost',  value: 5    },
   luckPotion:  { name: 'Luck Potion',       emoji: '🍀', maxUses: 999,effect: 'luck',      value: 0.25 },
   gvcGold:    { name: 'Gold EXP Buff',      emoji: '🥇', maxUses: 3,  effect: 'xpMult',    value: 2.0  },
   gvcSilver:  { name: 'Silver EXP Buff',    emoji: '🥈', maxUses: 3,  effect: 'xpMult',    value: 1.5  },
@@ -73,7 +73,7 @@ function getNexusMultiplier(player) {
 }
 
 function getAtkBoost(player) {
-  if (hasBuff(player, 'mightElixir')) return 20;
+  if (hasBuff(player, 'mightElixir')) return 5;
   return 0;
 }
 

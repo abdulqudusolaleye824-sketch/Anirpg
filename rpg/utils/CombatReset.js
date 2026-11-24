@@ -20,6 +20,8 @@ function clearForBattle(player, opts = {}) {
     player.tempBuffs = {};
     player.buffs = [];
     player.attackCooldowns = {};
+    delete player._undyingVigorUsed;
+    delete player._crimsonLastStandUsed;
     if (player.skills && typeof player.skills === 'object' && !Array.isArray(player.skills) && player.skills.cooldowns) player.skills.cooldowns = {};
     if (player.skillCooldowns) player.skillCooldowns = {};
     if (player.stats) {

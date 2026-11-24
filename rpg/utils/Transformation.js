@@ -46,7 +46,7 @@ function tierByName(name) {
   // longest names first so "Complete Quarter…" doesn't match "Quarter…"
   return TIERS.slice().sort((a, b) => b.name.length - a.name.length).find(t => n.startsWith(t.name.toLowerCase())) || null;
 }
-function isTransformSkill(entry) { return !!(entry && (entry.transform || tierByName(entry.name))); }
+function isTransformSkill(entry) { return !!(entry && (entry.crimsonTransformation || entry.transform || tierByName(entry.name))); }
 
 function active(player) {
   const t = player && player.transform;
@@ -65,7 +65,7 @@ function apply(player, tier, source = 'cast') {
     end(player); // upgrade: drop the weaker form first
   }
   const mult = Number(tier.mult) || 1;
-  const hpMult = HP_MULT; // Push #96h-z20: offence ×mult, but max HP only ×2 (+ a regen pulse every turn instead)
+  const hpMult = tier.hpMult == null ? HP_MULT : Math.max(1, Number(tier.hpMult) || 1); // custom forms can leave max HP unchanged
   const applied = {}; const pre = {};
   for (const k of STATS) {
     const v = Number(player.stats[k]) || 0;
@@ -78,10 +78,10 @@ function apply(player, tier, source = 'cast') {
   const berserk = source === 'passive' && (player.level || 1) < BERSERK_LEVEL;
   player.transform = {
     key: tier.key, name: skillName(tier, player), tierName: tier.name, mult, hpMult, regenPct: REGEN_PCT, turnsLeft: tier.turns + 1, // +1: the casting turn's tick
-    variant: variantName(player), startedAt: Date.now(), applied, pre, source, berserk,
+    variant: variantName(player), startedAt: Date.now(), applied, pre, source, berserk, crimson:!!tier.crimson, endDebuffs:Array.isArray(tier.endDebuffs)?tier.endDebuffs.map(x=>({...x})):null, applyDefaultAftermath:tier.applyDefaultAftermath,
   };
   const lines = [
-    `🧬 *${player.name || 'Hunter'}* transforms — *${player.transform.name}*! ${source === 'passive' ? '(innate surge) ' : ''}×${mult} ATK/DEF/SPD · ×${hpMult} HP · 💚 +${REGEN_PCT}% HP regen/turn for ${tier.turns} turns`,
+    `🧬 *${player.name || 'Hunter'}* transforms — *${player.transform.name}*! ${source === 'passive' ? '(innate surge) ' : ''}×${mult} ATK/DEF/SPD${hpMult !== 1 ? ` · ×${hpMult} HP` : ''}${Number(tier.regenPct ?? REGEN_PCT) > 0 ? ` · 💚 +${Number(tier.regenPct ?? REGEN_PCT)}% HP regen/turn` : ''} for ${tier.turns} turns`,
     ...(berserk ? [`😈 *BERSERK!* The beast is in control — *${player.name || 'Hunter'}* attacks on their own and cannot be commanded. Teammates: stand clear during their turns!`] : []),
     `⚔️ ATK ${player.stats.atk} · 🛡️ DEF ${player.stats.def} · 💨 SPD ${player.stats.speed} · ❤️ ${player.stats.hp}/${(()=>{try{return require('./GearSystem').effectiveMaxHp(player);}catch(e){return player.stats.maxHp;}})()}`,
   ];
@@ -125,7 +125,15 @@ function end(player, aftermath = false, fromTick = false) {
   } catch (e) {}
   delete player.transform;
   let line = `🧬 *${player.name || 'Hunter'}*'s ${t.tierName || 'transformation'} fades — back to normal form.`;
-  if (aftermath) { try { line += '\n' + applyAftermath(player, fromTick ? 1 : 0); } catch (e) {} } // +1: this same tick counts the statuses down once
+  if (aftermath) {
+    try {
+      if (Array.isArray(t.endDebuffs)) {
+        player.tempBuffs=player.tempBuffs||{};
+        for (const d of t.endDebuffs) { const stat=String(d.stat||''); if(!stat)continue; player.tempBuffs[`bloodExhaustion:${stat}`]={stat,amount:Number(d.amount)||0,duration:(Number(d.duration)||1)+(fromTick?1:0),source:d.source||'Blood Exhaustion'}; }
+        line += `\n🩸 *Blood Exhaustion* sets in for ${Math.max(1,...t.endDebuffs.map(d=>Number(d.duration)||1))} turns: ${t.endDebuffs.map(d=>`${String(d.stat).toUpperCase()} ${Number(d.amount)<0?'−':'+'}${Math.abs(Number(d.amount)||0)}%`).join(', ')}.`;
+      } else if (t.applyDefaultAftermath !== false) line += '\n' + applyAftermath(player, fromTick ? 1 : 0);
+    } catch (e) {}
+  }
   return line;
 }
 
@@ -221,6 +229,7 @@ function _comboBoost(player) {
 
 // Cast from a skill entry (support cast / PvP). Returns { ok, lines, error }.
 function cast(player, entry) {
+  if(entry&&entry.crimsonTransformation)return applyCrimson(player,entry);
   const tier = (entry && entry.transform && TIERS.find(t => t.key === entry.transform)) || tierByName(entry && entry.name);
   if (!tier) return { ok: false, lines: [], error: 'Not a transformation.' };
   if (!isMonster(player)) return { ok: false, lines: [], error: 'Only Monster-class hunters can transform.' };
@@ -232,6 +241,18 @@ function cast(player, entry) {
   if (r && r.ok) markUsed(player);
   return r;
 }
+function applyCrimson(player,entry={}) {
+  if(!player||!player.stats)return {ok:false,lines:[],error:'No stats.'};
+  const cur=active(player);
+  if(cur){if(cur.crimson)return {ok:false,lines:[],error:`Already transformed as *${cur.name}* (${cur.turnsLeft} turns left).`};end(player,false,false);}
+  const contract=entry.crimsonContract||{};
+  const exhaustion=contract.exhaustion||entry.exhaustion||{duration:4,stats:[{stat:'atk',amount:-75},{stat:'def',amount:-25},{stat:'speed',amount:-30},{stat:'lifesteal',amount:-50}]};
+  const tier={key:'blood_overdrive',name:'Blood Overdrive',formName:entry.formName||'Blood Overdrive',mult:2,hpMult:2,regenPct:0,turns:6,crimson:true,applyDefaultAftermath:false,endDebuffs:(exhaustion.stats||[]).map(x=>({...x,duration:exhaustion.duration||4,source:'Blood Exhaustion'}))};
+  const r=apply(player,tier,'cast');
+  if(r.ok){r.transform.name=tier.formName;r.lines[0]=`🧬 *${player.name||'The Empress'}* enters the *${tier.formName} transformation* — ×2 ATK, DEF, SPD and max HP for 6 turns.`;}
+  return r;
+}
+
 // Push #103b: no timed cooldown — ONE transformation per fight. The flag is cleared by
 // CombatReset.clearForBattle (fight start) and RegenManager.endCombat (fight end).
 const TF_COOLDOWN_MS = 0;
@@ -295,4 +316,4 @@ function rosterEntries(variant) {
   }));
 }
 
-module.exports = { reapply, HP_MULT, usedThisFight, markUsed, clearFightUse, cooldownLeftMs, cooldownMsFor, TF_COOLDOWN_MS, PACK_CHANCE_MULT, PACK_COMBO_MULT, withPack, packmates, TIERS, PASSIVE_CHANCE, BERSERK_CHANCE, BERSERK_LEVEL, AFTERMATH, MAX_AGE_MS, isBerserk, BERSERK_TEXT, berserkPick, applyAftermath, isMonster, variantName, skillName, tierByName, isTransformSkill, active, apply, end, tick, cast, sweep, rosterEntries };
+module.exports = { reapply, HP_MULT, usedThisFight, markUsed, clearFightUse, cooldownLeftMs, cooldownMsFor, TF_COOLDOWN_MS, PACK_CHANCE_MULT, PACK_COMBO_MULT, withPack, packmates, TIERS, PASSIVE_CHANCE, BERSERK_CHANCE, BERSERK_LEVEL, AFTERMATH, MAX_AGE_MS, isBerserk, BERSERK_TEXT, berserkPick, applyAftermath, isMonster, variantName, skillName, tierByName, isTransformSkill, active, apply, applyCrimson, end, tick, cast, sweep, rosterEntries };

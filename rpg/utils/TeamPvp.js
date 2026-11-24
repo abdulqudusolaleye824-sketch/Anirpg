@@ -92,6 +92,7 @@ function start(chatId, jid, db) {
     if (p.pvpBattle) return { ok: false, error: `${p.name || bare(j)} is already in a duel.` };
     if ((p.stats && p.stats.hp || 0) <= 0) return { ok: false, error: `${p.name || bare(j)} has no HP — heal first.` };
   }
+  for (const j of [...l.A, ...l.B]) { try { require('./CombatReset').clearForBattle(db.users[j]); } catch(e) {} }
   const id = `tb${Date.now().toString(36)}${(++_seq).toString(36)}`;
   const b = {
     id, chatId, startedAt: Date.now(), turn: 1, handicap: !!l.handicap,

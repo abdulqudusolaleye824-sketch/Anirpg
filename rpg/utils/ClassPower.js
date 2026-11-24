@@ -21,7 +21,7 @@
 // ═══════════════════════════════════════════════════════════════
 'use strict';
 
-const BONUS_STATS = ['hp', 'maxHp', 'atk', 'def', 'speed', 'maxEnergy', 'critChance', 'lifesteal', 'magicPower'];
+const BONUS_STATS = ['hp', 'maxHp', 'atk', 'def', 'speed', 'maxEnergy', 'critChance', 'critDamage', 'lifesteal', 'magicPower'];
 
 function _cs() { try { return require('./ClassSystem'); } catch (e) { return null; } }
 function _sc() { try { return require('./SkillCatalog'); } catch (e) { return null; } }
@@ -36,7 +36,11 @@ function baseClassName(player) {
   const CS = _cs();
   const n = className(player);
   if (!n) return null;
-  if (player.classBase) return player.classBase;
+  if (player.classBase) {
+    const base=player.classBase;
+    if(CS&&typeof CS.resolveClassName==='function'){const resolved=CS.resolveClassName(base);if(resolved)return resolved;}
+    return base;
+  }
   if (CS && CS.CLASS_DATA && CS.CLASS_DATA[n]) return n;
   if (CS && Array.isArray(CS.MONSTER_VARIANTS) && CS.MONSTER_VARIANTS.some(v => v && v.name === n)) return 'Monster';
   return n;
@@ -44,6 +48,7 @@ function baseClassName(player) {
 function isMonsterClass(player) { try { return baseClassName(player) === 'Monster' || !!(player && player.monsterVariant); } catch (e) { return false; } }
 function quality(player) {
   if (isMonsterClass(player)) { if (player && player.classQuality !== 100) player.classQuality = 100; return 100; } // Push #96h-d: Monster class is always 100% — current and future
+  try { const CS = _cs(); const base = baseClassName(player); const fixed = CS?.CLASS_DATA?.[base]?.qualityFixed; if (fixed >= 1 && fixed <= 100) { if (player.classQuality !== fixed) player.classQuality = fixed; return fixed; } } catch (e) {}
   const q = Number(player && player.classQuality);
   return q >= 1 && q <= 100 ? q : 100;
 }
@@ -53,6 +58,7 @@ function scaled(max, q) {
 }
 
 /** The quality-scaled bonus block this player's class grants. */
+let _calcRatio = 1; // last ratio computed by classBonuses() — frozen into classBonusApplied
 function classBonuses(player) {
   const CS = _cs();
   const base = baseClassName(player);
@@ -60,10 +66,46 @@ function classBonuses(player) {
   if (!data || !data.maxBonuses) return null;
   const q = quality(player);
   const out = {};
+  // Quality grants a level-scaled HP pool bonus for every class. Existing quality
+  // rarity labels define the bands; within each band, quality interpolates the HP range.
+  const hpBand = q >= 95 ? [100000,150000,95,100] : q >= 85 ? [70000,80000,85,94] : q >= 70 ? [40000,60000,70,84] : q >= 50 ? [30000,40000,50,69] : q >= 30 ? [10000,20000,30,49] : [1000,10000,1,29];
+  const hpAtQuality = Math.round(hpBand[0] + (hpBand[1]-hpBand[0]) * ((q-hpBand[2]) / Math.max(1,hpBand[3]-hpBand[2])));
+  out.maxHp = Math.round(hpAtQuality * Math.max(1, Number(player.level)||1) / 33);
   for (const [stat, max] of Object.entries(data.maxBonuses)) {
     const key = stat === 'hp' ? 'maxHp' : stat;
     if (!BONUS_STATS.includes(key)) continue;
-    out[key] = (out[key] || 0) + scaled(max, q);
+    if (key !== 'maxHp') out[key] = (out[key] || 0) + scaled(max, q);
+  }
+  // Apply the same relative gain as the HP pool to core combat stats.
+  const applied=player.classBonusApplied?.bonuses||{};
+  const oldHp=Math.max(1,(Number(player.baseStats?.hp)||Number(player.stats?.maxHp)||1)-(Number(applied.maxHp)||0));
+  // HP quality bonuses can dwarf early unranked HP. Convert only a bounded
+  // slice of that ratio to other stats: quality still matters, but cannot grant
+  // a 10×–40× ATK/DEF/Magic multiplier because the HP baseline is tiny.
+  //
+  // The ratio is FROZEN at the first application and stored on the record.
+  // Recomputing it from the live base made the derived ATK/DEF bonus shrink as
+  // the pure base grew — which is what made a level-up show LOWER stats.
+  const _rec0 = player.classBonusApplied;
+  const _sameClass = _rec0 && _rec0.cls === base && Number(_rec0.quality) === q;
+  const hpRatio = (_sameClass && Number(_rec0.ratio) > 0)
+    ? Number(_rec0.ratio)
+    : Math.min(0.25, (out.maxHp / oldHp) * 0.01);
+  _calcRatio = hpRatio;
+  // Read the unranked source, never a truthy-fallback to rank-scaled live stats.
+  // In particular, an explicit baseStats.magicPower = 0 is authoritative: falling
+  // back to stats.magicPower can feed a corrupted/rank-scaled value back into the
+  // class bonus and multiply it again on every recalibration.
+  let rankMult=1, upMult=1, allocConfig={};
+  try { const RP=require('./RankPower'); rankMult=RP.mult(player)||1; upMult=RP.upMult(player)||rankMult; allocConfig=require('./StatAllocationSystem').STAT_CONFIG||{}; } catch(e) {}
+  for(const stat of ['atk','def','speed','magicPower']){
+    const hasBase=player.baseStats&&Object.prototype.hasOwnProperty.call(player.baseStats,stat)&&Number.isFinite(Number(player.baseStats[stat]));
+    const allocations=Number(player.statAllocations?.[stat])||0;
+    const allocBase=allocations*(Number(allocConfig[stat]?.valuePerPoint)||0);
+    let raw=hasBase?Number(player.baseStats[stat]):0;
+    if(!hasBase&&!player.baseStats){const live=Number(player.stats?.[stat])||0;raw=Math.max(0,(live-allocBase*upMult)/rankMult);}
+    const baseline=Math.max(0,raw-(Number(applied[stat])||0)+allocBase);
+    if(baseline>0)out[stat]=(out[stat]||0)+Math.round(baseline*hpRatio);
   }
   return out;
 }
@@ -83,35 +125,23 @@ function _reapplyAlloc(player) {
 }
 function _remove(player, applied) {
   if (!player.stats || !applied) return;
+  // LAYER 2 lives in baseStats only (see StatScaling.js). Removing it there and
+  // rebuilding keeps the rank multiplier exact — subtracting a flat bonus from
+  // already rank-multiplied live numbers used to LOSE value at every level-up
+  // (S×5.5 players dropped by bonus × 4.5 on the recalibration).
   for (const [stat, v] of Object.entries(applied)) {
     if (!v) continue;
     _baseAdj(player, stat, -v);
-    if (stat === 'maxHp') {
-      player.stats.maxHp = Math.max(50, (player.stats.maxHp || 100) - v);
-      player.stats.hp = Math.min(player.stats.hp || 0, (() => { try { return require('./GearSystem').effectiveMaxHp(player); } catch (e) { return player.stats.maxHp; } })());
-    } else if (stat === 'maxEnergy') {
-      player.stats.maxEnergy = Math.max(50, (player.stats.maxEnergy || 100) - v);
-      player.stats.energy = Math.min(player.stats.energy || 0, player.stats.maxEnergy);
-    } else {
-      player.stats[stat] = Math.max(0, (player.stats[stat] || 0) - v);
-    }
   }
+  _reapplyAlloc(player);
 }
 function _add(player, bonuses) {
   if (!player.stats || !bonuses) return;
   for (const [stat, v] of Object.entries(bonuses)) {
     if (!v) continue;
     _baseAdj(player, stat, v);
-    if (stat === 'maxHp') {
-      player.stats.maxHp = (player.stats.maxHp || 100) + v;
-      player.stats.hp = Math.min((player.stats.hp || 0) + v, (() => { try { return require('./GearSystem').effectiveMaxHp(player); } catch (e) { return player.stats.maxHp; } })());
-    } else if (stat === 'maxEnergy') {
-      player.stats.maxEnergy = (player.stats.maxEnergy || 100) + v;
-      player.stats.energy = Math.min((player.stats.energy || 0) + v, player.stats.maxEnergy);
-    } else {
-      player.stats[stat] = (player.stats[stat] || 0) + v;
-    }
   }
+  _reapplyAlloc(player);
 }
 
 /**
@@ -134,11 +164,14 @@ function ensureClassBonuses(player) {
   // to strip, apply now, record as real.
   if (rec && rec.legacy) {
     _add(player, want);
-    player.classBonusApplied = { cls, quality: q, bonuses: want, at: Date.now(), base: true };
+    player.classBonusApplied = { cls, quality: q, bonuses: want, ratio: _calcRatio, at: Date.now(), base: true };
     player.classPowerV74 = true;
     return { changed: true, bonuses: want };
   }
   if (rec && rec.cls === cls && rec.quality === q && JSON.stringify(rec.bonuses || {}) === JSON.stringify(want || {})) {
+    // Freeze the derived-stat ratio once (see classBonuses): without this, legacy
+    // records recompute it from a growing base and lose ATK/DEF every level-up.
+    if (rec.ratio == null) rec.ratio = _calcRatio;
     if (!rec.base) {
       // Push #74c: record from a build that only touched `stats`; mirror into
       // baseStats now and let the allocation recompute restore any stat that
@@ -155,9 +188,15 @@ function ensureClassBonuses(player) {
   // most of them (recon / migration / direct class set paths never applied a
   // thing), and the ones it was right for get a one-time modest top-up rather
   // than staying permanently short. Applied exactly once; idempotent after.
-  if (rec && rec.bonuses) _remove(player, rec.bonuses);
+  if (rec && rec.bonuses) {
+    _remove(player, rec.bonuses);
+    // Rebuild rank/upgrade layers from the clean base before applying the
+    // replacement block; direct subtraction from rank-scaled live stats leaves
+    // the old multiplied value behind.
+    _reapplyAlloc(player);
+  }
   _add(player, want);
-  player.classBonusApplied = { cls, quality: q, bonuses: want, at: Date.now(), base: true };
+  player.classBonusApplied = { cls, quality: q, bonuses: want, ratio: _calcRatio, at: Date.now(), base: true };
   player.classPowerV74 = true;
   return { changed: true, bonuses: want };
 }
@@ -238,7 +277,7 @@ function _parsePassive(text, out, hpPct, q) {
   const regen = t.match(/(?:restores?|regenerates?)\s+(\d+)\s*hp(?:\s*\/\s*turn|\s+(?:each|per|every)\s+turn)?/) || t.match(/(?:each|every|per)\s+turn\s+restores?\s+(\d+)\s*hp/);
   if (regen) out.regenFlat += Math.max(0, Math.floor(parseInt(regen[1], 10) * q / 100));
   // "Cannot be killed below 1 HP once per fight" → survive lethal
-  if (/cannot be killed|survive(?:s)? (?:a )?lethal|last stand/.test(t)) out.surviveLethal = 1;
+  if (/cannot be killed|survive(?:s)? (?:a )?lethal|last stand|prevents? fatal damage[^\n]*once|fatal damage[^\n]*leave(?:s|ing)? (?:the )?(?:monster|hunter) at 1 hp/.test(t)) out.surviveLethal = 1;
   // Push #103k (BUG-158): "Upon fatal damage, revives at 60% HP with full energy (once per battle)" → revive-on-death passive
   { const rv = t.match(/(?:upon|on)\s+(?:fatal|lethal|killing)\s+(?:damage|blow|hit)[^\n]*?reviv\w*\s+(?:at|with)\s+(\d{1,3})\s*%\s*(?:max\s+)?hp/) || t.match(/reviv\w*\s+(?:at|with)\s+(\d{1,3})\s*%\s*(?:max\s+)?hp[^\n]*?(?:once per (?:battle|fight|raid))/);
     if (rv) out.reviveOnDeath = { pct: Math.max(10, Math.min(100, parseInt(rv[1], 10))), energy: /full\s+(?:energy|mana)/.test(t) }; }
@@ -313,16 +352,46 @@ function noteBloodDebt(player, dmg) {
 function clearBloodDebt(player) { if (!player) return; delete player.bloodDebtStacks; delete player.bloodDebtPool; }
 
 function passiveMultipliers(player) {
-  const out = { atk: 0, def: 0, speed: 0, crit: 0, dodge: 0, dmgTaken: 0, skillDmg: 0, lifesteal: 0,
+  const out = { atk: 0, def: 0, speed: 0, crit: 0, dodge: 0, dmgTaken: 0, skillDmg: 0, lifesteal: 0, formAtk: 1, formDef: 1, formSpeed: 1, formDodge: 0,
     // Push #88: the rest of the class-file passives are real now.
     armorPen: 0, reflect: 0, regenFlat: 0, surviveLethal: 0, onHit: [], procDmg: 0, atkPerKill: 0, healPower: 0, healReceived: 0 };
   if (!player) return out;
+  try { if (require("./SaiyanSystem").isSaiyan(player)) {
+    // LAYER 5 is physically on the stats (SaiyanSystem.applyFormStats), so only the
+    // REMAINING ratio belongs in the combat multiplier — otherwise a form's power
+    // is counted twice (×8.5 on stats × ×8.5 damage = ×72).
+    const SS = require("./SaiyanSystem");
+    const fm = SS.formMultiplier(player), am = SS.appliedMultipliers(player);
+    out.formAtk = (Number(fm.atk) || 1) / (Number(am.atk) || 1);
+    out.formDef = (Number(fm.def) || 1) / (Number(am.def) || 1);
+    out.formSpeed = (Number(fm.speed) || 1) / (Number(am.speed) || 1);
+    out.formDodge = fm.dodge; out.armorPen += fm.armorPen; out.critDamage = (out.critDamage || 0) + fm.critDamage; out.dodge += fm.dodge;
+  } } catch (e) {}
   const q = quality(player);
+  if (baseClassName(player) === "Saiyan Warrior") { out.atk += 40 * q / 100 + ((player.pvpBattle && Number(player.saiyanPvpZenkaiTurn) === Number(player.pvpBattle.turn)) ? 1 : 0); out.atk += Math.max(0, Math.min(15, Number(player.saiyanZenkaiPct) || 0)); out.speed += 25 * q / 100; out.dmgTaken -= 25 * q / 100; out.critDamage = (out.critDamage || 0) + 25 * q / 100; out.damageVsBoss = 20; out.statusResist = Number(player.saiyanLegendarySurgeTurns) > 0 ? 100 : 40; if (Number(player.saiyanLegendarySurgeTurns) > 0) { out.atk += 50; out.lifesteal += 20; } }
   const hpPct = player.stats && player.stats.maxHp ? ((player.stats.hp || 0) / player.stats.maxHp) * 100 : 100;
+  // Crimson Empress passives are structured rules, not prose-inferred bonuses.
+  if (baseClassName(player) === 'Crimson Empress') {
+    const lv=Number(player.level)||1, CE=require('./CrimsonEmpressSystem');
+    if(lv>=10){const b=CE.stageBonuses(player);out.atk+=b.atk;out.def+=b.def;out.speed+=b.speed;out.lifesteal+=b.lifesteal;out.authorityStage=b.stage;out.atk+=Math.min(50,Number(CE.raidState(player).conquest)||0);}
+    if(lv>=20&&hpPct<50)out.dmgTaken-=25;
+    if(lv>=30)out.lifesteal+=20;
+    if(lv>=50)out.dmgTaken-=35;
+    if(lv>=65){out.atkFlat=(out.atkFlat||0)+Math.floor((Number(player.stats?.def)||0)*.25);}
+    if(lv>=80)out.speed+=20;
+    if(lv>=100)out.counterPct=100;
+    if(lv>=25)out.crimsonJudgment=true;
+    if(lv>=15)out.crimsonLastStand=true;
+    if(lv>=30)out.crimsonRoyalBlood=true;
+    if(lv>=50)out.crimsonDominion=true;
+    if(lv>=100)out.crimsonReprisal=true;
+  }
   const seen = new Set();
   const consider = (sk) => {
     if (!sk || !sk.name) return;
+    if (baseClassName(player) === 'Crimson Empress') return;
     const k = String(sk.name).toLowerCase();
+    if (baseClassName(player) === 'Saiyan Warrior' && /saiyan zenkai boost|saiyan never yield|saiyan warrior's hunger|saiyan legendary surge/.test(k)) return;
     if (seen.has(k)) return;
     seen.add(k);
     _parsePassive(`${sk.effect || ''}\n${sk.desc || ''}\n${sk.description || ''}`, out, hpPct, q);
@@ -372,7 +441,7 @@ function passiveMultipliers(player) {
   try { require('./ClassSnippets').passiveMods(player, out); } catch (e) {} // Push #103b: class-level snippet rules
   // Clamp to sane bounds.
   out.atk = Math.min(150, out.atk); out.def = Math.min(150, out.def); out.speed = Math.min(100, out.speed);
-  out.crit = Math.min(60, out.crit); out.dodge = Math.min(40, out.dodge); out.dmgTaken = Math.max(-60, out.dmgTaken);
+  out.crit = Math.min(60, out.crit); out.dodge = Math.min(out.formDodge > 0 ? Math.max(40, out.formDodge) : 40, out.dodge); out.dmgTaken = Math.max(-60, out.dmgTaken);
   out.skillDmg = Math.min(100, out.skillDmg); out.lifesteal = Math.min(50, out.lifesteal);
   out.armorPen = Math.min(60, out.armorPen); out.reflect = Math.min(50, out.reflect); out.healPower = Math.min(80, out.healPower); out.healReceived = Math.min(60, out.healReceived);
   // Devourer-style kill stacks: ATK +N per kill this run (capped at 10 kills).

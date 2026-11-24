@@ -57,6 +57,8 @@ const DEFAULT_CMD_NAMES = {
   Monk:         'meditate', // /meditate <skill>
   Ranger:       'hunt',     // /hunt <skill>
   Senku:        'science',  // /science <skill> — owner divine
+  'Saiyan Warrior': 'ki',   // /ki <skill|form> — owner-granted custom class
+  'Crimson Empress': 'reign', // /reign <skill> — owner-granted custom class
 };
 
 /**

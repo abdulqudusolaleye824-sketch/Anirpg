@@ -38,7 +38,8 @@ function playerDamage(player, skillName = null, target = null) {
   // raid strike too — they only reached PvP/pattern maths before. Kill stacks
   // (Devourer) add flat ATK.
   let _tbAtk = 0; try { _tbAtk = require('../utils/UnifiedCombat').tempBuffPct(player, 'atk'); } catch (e) {}
-  const atk = Math.floor(((player.stats?.atk || 10) + _gearAtkGR + (player.weapon?.attack || player.weapon?.bonus || 0) + (_pm74.atkFlat || 0)) * (1 + (_pm74.atk || 0) / 100) * (1 + Math.max(-90, _tbAtk) / 100) * _gift * _auraGR.atk);
+  const _zenkaiRaidPct = (() => { try { return require('../utils/SaiyanSystem').isSaiyan(player) ? 1 : 0; } catch(e) { return 0; } })();
+  const atk = Math.floor(((player.stats?.atk || 10) + _gearAtkGR + (player.weapon?.attack || player.weapon?.bonus || 0) + (_pm74.atkFlat || 0)) * (1 + (_pm74.atk || 0) / 100) * ((_pm74.formAtk) || 1) * (1 + Math.max(-90, _tbAtk) / 100) * (1+require('../utils/UnifiedCombat').tempBuffPct(player,'damage')/100) * (1 + _zenkaiRaidPct/100) * _gift * _auraGR.atk);
   let magicPower = player.stats?.magicPower || 0; try { magicPower = require('../utils/GearSystem').effectiveMagicPower(player); } catch (e) {} // Push #102h (BUG-081)
   if (skillName) {
     // SkillCatalog: name / prefix / number, equipped OR library, and it tells
@@ -50,13 +51,31 @@ function playerDamage(player, skillName = null, target = null) {
     const res = SC.resolveSkill(player, skillName, { allowLibrary: true });
     if (!res.ok) return { damage: 0, blocked: true, reason: res.error, locked: !!res.locked };
     const skill = res.skill;
-    const entry = res.entry;
+    let entry = res.entry;
+    const Saiyan = require('../utils/SaiyanSystem');
+    const _isSaiyan = Saiyan.isSaiyan(player);
+    if (_isSaiyan && entry) entry = Saiyan.prepareSkillEntry(entry, player);
 
-    const cd = SC.onCooldown(player, entry || skill);
+    const _genkiReady = !!(_isSaiyan && entry && entry.saiyanEffect==='genkiBomb' && (player.saiyanGenkiReady || (player.saiyanCharging && Date.now()>=(Number(player.saiyanGenkiReadyAt)||0))));
+    const cd = _genkiReady ? {ready:true} : SC.onCooldown(player, entry || skill);
     if (!cd.ready) return { damage: 0, blocked: true, reason: `*${skill.name}* is on cooldown! (${Math.ceil(cd.msLeft / 1000)}s)` };
-    const cost = entry ? SC.effectiveCost(entry, player) : (skill.energyCost || 0);
+    const cost = _genkiReady ? 0 : (entry ? SC.effectiveCost(entry, player) : (skill.energyCost || 0));
     if ((player.stats?.energy || 0) < cost) return { damage: 0, blocked: true, reason: `Not enough energy for *${skill.name}*! Need ${cost} (you have ${Math.floor(player.stats?.energy || 0)}). ${_regenHint(player)}` };
 
+    if (_isSaiyan && entry && entry.saiyanEffect === 'transformForm') {
+      const tr=Saiyan.cast(player,entry.formName||entry.name);
+      if(!tr.ok)return {damage:0,blocked:true,reason:tr.error};
+      try { require('../utils/RegenManager').markCombatAction(player); } catch(e) {}
+      return {damage:0,isCrit:false,skillUsed:skill,statuses:[],healed:0,synergyNotes:[Saiyan.transformationLine(tr.form,player.name)],buffs:[],debuffs:[]};
+    }
+    if (_isSaiyan && entry && entry.saiyanEffect === 'genkiBomb' && !_genkiReady) {
+      player.stats.energy=Math.max(0,(player.stats.energy||0)-cost);
+      Saiyan.noteSkillCast(player,entry);
+      try { require('../utils/RegenManager').markCombatAction(player); } catch(e) {}
+      return {damage:0,isCrit:false,skillUsed:skill,statuses:[],healed:0,synergyNotes:['🌌 Genki Bomb charging for one turn; crowd-control immune.'],buffs:[],debuffs:[],chargeOnly:true};
+    }
+    if (_isSaiyan && entry && entry.saiyanEffect !== 'genkiBomb') Saiyan.noteSkillCast(player,entry);
+    else if (_genkiReady) Saiyan.noteSkillCast(player,entry);
     // Skills are a multiplier of ATK (plus magic power for casters), not the
     // old flat `skill.damage || 20` — that flat number is why a Lv.90 skill
     // landed like a base attack on the boss.
@@ -80,19 +99,27 @@ function playerDamage(player, skillName = null, target = null) {
     if (target && _tTaken95 !== 1) dmg = Math.max(1, Math.floor(dmg * _tTaken95));
     if (target) { try { dmg = Math.max(1, Math.floor(dmg * require('../utils/UnifiedCombat').weakenTakenMult(target))); } catch (e) {} }
     if (target) { try { dmg = Math.max(1, Math.floor(dmg * require('../utils/JobSystem').targetMult(player, target, { boss: !!target.isBoss }))); } catch (e) {} } // Push #95: job prey/elite/pack bonuses
-    const isCrit = Math.random() < ((player.stats?.critChance || 2) + (_pm74.crit || 0) + _gearCritGR + _titleCritGR + _auraGR.crit + _critBuffGR(player)) / 100;
-    if (isCrit) dmg = Math.floor(dmg * ((player.stats?.critDamage || 150) + _gearCritDmgGR) / 100);
+    if (target && _isSaiyan) { try { dmg = Math.floor(dmg * Saiyan.bossDamageMult(player,target)); } catch(e){} }
+    let isCrit=false, hitBreakdown=null, crimsonFinalHitApplied=false;
+    const _critChance=((player.stats?.critChance || 2) + (_pm74.crit || 0) + _gearCritGR + _titleCritGR + _auraGR.crit + _critBuffGR(player)) / 100;
+    const _critMult=((player.stats?.critDamage || 150) + _gearCritDmgGR + (_pm74.critDamage || 0) + require('../utils/UnifiedCombat').tempBuffPct(player,'critDamage')) / 100;
+    if(entry&&entry.crimsonEffect==='tripleStrike'&&Number(entry.hits)===3){
+      const n=3,whole=Math.floor(dmg),each=Math.floor(whole/n),rem=whole-each*n,bonus=Number(entry.crimsonContract?.finalHitBonus)||0;hitBreakdown=[];let total=0;
+      for(let i=0;i<n;i++){const base=each+(i<rem?1:0),crit=Math.random()<_critChance;let hit=crit?Math.floor(base*_critMult):base;if(i===n-1&&bonus>0){hit=Math.floor(hit*(1+bonus/100));crimsonFinalHitApplied=true;}hitBreakdown.push({damage:hit,crit});total+=hit;}
+      dmg=total;isCrit=hitBreakdown.some(h=>h.crit);synergyNotes.push(`⚔️ Three strikes resolve separately: ${hitBreakdown.map(h=>`${h.damage}${h.crit?' CRIT':''}`).join(' / ')} damage.`);
+    }else{isCrit=Math.random()<_critChance;if(isCrit)dmg=Math.floor(dmg*_critMult);}
     // Push #103b: class snippet rules (execution, holy vs dark, stealth strike, riposte, elemental rotation, consume…)
     let _snip = { mult: 1, lines: [], statuses: [], noMiss: false };
     try { _snip = require('../utils/ClassSnippets').damageMods(player, entry || skill, target); if (_snip.mult !== 1) dmg = Math.max(1, Math.floor(dmg * _snip.mult)); synergyNotes.push(..._snip.lines); } catch (e) {}
+    if (_isSaiyan && entry && entry.saiyanEffect === 'royalPresence') dmg=0;
     if (target) { try { require('../utils/JobSystem').noteHit(player, true); target.lastHitBy = player.jid || player.id || target.lastHitBy; } catch (e) {} } // Push #95
 
     player.stats.energy = Math.max(0, (player.stats.energy || 0) - cost);
-    SC.setCooldown(player, entry || skill);
+    if (_genkiReady || !entry || entry.saiyanEffect !== 'genkiBomb') SC.setCooldown(player, entry || skill);
     try { require('../utils/RegenManager').markCombatAction(player); } catch (e) {}
     // Push #88o: the monster may DODGE a damaging skill — cooldown + energy are
     // already spent (a dodged/missed move still enters cooldown).
-    if (target && !_isHealSkillEarly(entry, skill) && !_snip.noMiss && monsterDodges(target, player, entry || skill)) {
+    if (target && !_isHealSkillEarly(entry, skill) && !(['buff','debuff'].includes(String(entry?.type||'').toLowerCase()) && !(Number(entry?.damagePct)>0)) && !_snip.noMiss && monsterDodges(target, player, entry || skill)) {
       try { require('../utils/JobSystem').noteHit(player, false); } catch (e) {} // Push #95: Brawler momentum breaks on a miss
       return { damage: 0, isCrit: false, dodged: true, missed: true, missWhy: (monsterDodges.last && monsterDodges.last.why) || null, skillUsed: skill, statuses: [], healingPct: 0, healed: 0, hpPercentLines: [], drained: 0, hpCost: 0, synergyNotes: [], buffs: [] };
     }
@@ -109,7 +136,8 @@ function playerDamage(player, skillName = null, target = null) {
     if (_healPct > 0) {
       let maxHp = player.stats.maxHp || 100; try { maxHp = require('../utils/GearSystem').effectiveMaxHp(player); } catch (e) {} // Push #102h (BUG-077)
       const before = player.stats.hp || 0;
-      player.stats.hp = Math.min(maxHp, before + Math.floor(maxHp * _healPct / 100));
+      let _hr=1;try{_hr=require('../utils/CrimsonEmpressSystem').healReceivedMult(player);}catch(e){}
+      player.stats.hp = Math.min(maxHp, before + Math.floor(maxHp * _healPct / 100 * _hr));
       healed = player.stats.hp - before;
       if (_isHealSkill) dmg = 0;
     }
@@ -118,41 +146,54 @@ function playerDamage(player, skillName = null, target = null) {
     // every living party member (playerDamage.partyAllies set by the caller).
     try {
       if (entry) {
+        const _selfBuffs=require('../utils/UnifiedCombat').applyMoveBuffs({name:entry.name,buffs:entry.buffs||[],debuffs:[],selfDebuffs:entry.selfDebuffs||[]},player,player);
+        if(_selfBuffs.length)_hpx.lines=[...(_hpx.lines||[]),..._selfBuffs];
         const _sf = SC.applySupportFields(entry, player, player, { name: player.name });
         _hpx.lines = [...(_hpx.lines || []), ..._sf.lines];
         const _allies = playerDamage.partyAllies || [];
-        if (entry.party && (entry.buffs || []).length && _allies.length) {
+        const _partySupport = !!(entry.party && (((entry.buffs || []).length) || Number(entry.energyRegenPct) > 0 || Number(entry.energyDiscountPct) > 0 || Number(entry.healOnDamagePct) > 0));
+        if (_partySupport && _allies.length) {
           const UCp = require('../utils/UnifiedCombat');
           let n = 0;
-          for (const ally of _allies) { if (!ally || ally === player || (ally.stats?.hp ?? 0) <= 0) continue; UCp.applyMoveBuffs({ name: skill.name, buffs: entry.buffs, debuffs: [], selfDebuffs: [] }, ally, ally); n++; }
-          if (n) _hpx.lines.push(`🤝 ${entry.buffs.map(b => `${String(b.stat).toUpperCase()} +${Math.abs(Number(b.amount) || 0)}%`).join(', ')} shared with ${n} all${n === 1 ? 'y' : 'ies'}`);
+          for (const ally of _allies) {
+            if (!ally || ally === player || (ally.stats?.hp ?? 0) <= 0) continue;
+            if ((entry.buffs || []).length) UCp.applyMoveBuffs({ name: skill.name, buffs: entry.buffs, debuffs: [], selfDebuffs: [] }, ally, ally);
+            try { const _sfA = SC.applySupportFields(entry, player, ally, { name: ally.name || 'ally' }); if (_sfA.lines.length) _hpx.lines.push(..._sfA.lines); } catch (e) {}
+            n++;
+          }
+          if (n && (entry.buffs || []).length) _hpx.lines.push(`🤝 ${entry.buffs.map(b => `${String(b.stat).toUpperCase()} +${Math.abs(Number(b.amount) || 0)}%`).join(', ')} shared with ${n} all${n === 1 ? 'y' : 'ies'}`);
         }
       }
     } catch (e) {}
     // Push #102f (BUG-049): weapons wear in raids too — −1 durability on a landed hit (the only place they wore was PvP).
     try { if (dmg > 0) { const bw = require('../utils/ArmoryStore').wearWeapon(player); if (bw) synergyNotes.push(`💥 *${player.name}'s ${bw.name}* SHATTERED — destroyed, lost for good`); } } catch (e) {}
     try { if (dmg > 0) { const _mh = require('../utils/ClassSnippets').multiHitLines(player, entry || skill, dmg, isCrit); if (_mh.length) synergyNotes.push(..._mh); } } catch (e) {} // Push #103b: Archer per-arrow log
+    let _periodic=null;try{_periodic=require('../utils/UnifiedCombat').applyPeriodicEffects(player,target);if(_periodic.lines.length)synergyNotes.push(..._periodic.lines);}catch(e){}
+    let crimsonBaseDamage=dmg;
+    const crimsonHighestHpName=target&&target._crimsonHighestHpName?String(target._crimsonHighestHpName):null;
+    const highestBonus=Number(entry&&entry.crimsonContract&&entry.crimsonContract.highestHpBonus)||0;
+    if(highestBonus>0&&target&&target._crimsonHighestHpTarget){crimsonBaseDamage=dmg;dmg=Math.floor(dmg*(1+highestBonus/100));synergyNotes.push(`🌋 Highest-HP enemy takes an additional ${highestBonus}% Cataclysm damage.`);}
     return {
-      damage: dmg, isCrit, skillUsed: skill,
+      damage: dmg, crimsonBaseDamage, crimsonHighestHpName, isCrit, hitBreakdown, crimsonFinalHitApplied, skillUsed: entry || skill,
       statuses: [ ...((entry && entry.statuses) || skill.statuses || []), ...((_pm74.onHit || [])), ...(_snip.statuses || []) ],
       healingPct: _healPct,
       healed: healed + (_hpx.healed || 0),
-      hpPercentLines: _hpx.lines, drained: _hpx.drained, hpCost: _hpx.cost,
+      hpPercentLines: [...(_hpx.lines||[]), ...((_periodic&&_periodic.lines)||[])], drained: (_hpx.drained||0)+((_periodic&&_periodic.drained)||0), hpCost: _hpx.cost,
       lifestealPct: Number(entry && entry.lifestealPct) || 0, entryName: entry && entry.name, // Push #96h-z20: engines siphon AFTER the real hit lands
       synergyNotes,
       buffs: (entry && entry.buffs) || [],
-      debuffs: (entry && entry.debuffs) || [], selfDebuffs: (entry && entry.selfDebuffs) || [], // Push #96h-k: "-40% enemy DEF" lands
+      debuffs: (entry && entry.debuffs) || [], selfDebuffs: (entry && entry.selfDebuffs) || [], saiyanEffect: entry && entry.saiyanEffect || null, type: entry && entry.type || null, executeBelowPct: entry && entry.executeBelowPct || null, // Saiyan + class skill effects: "-40% enemy DEF" lands
     };
   }
   if (target && monsterDodges(target, player)) { try { require('../utils/JobSystem').noteHit(player, false); } catch (e) {} return { damage: 0, isCrit: false, dodged: true, missed: true, missWhy: (monsterDodges.last && monsterDodges.last.why) || null, synergyNotes: [], statuses: [] }; } // Push #88o
-  let dmg = Math.max(5, atk * (0.85 + Math.random() * 0.30));
+  let dmg = Math.max(5, atk * (0.85 + Math.random() * 0.30) * (1+require('../utils/UnifiedCombat').tempBuffPct(player,'damage')/100));
   let _tDefMult95 = 1, _tTaken95 = 1; try { const _UC95 = require('../utils/UnifiedCombat'); _tDefMult95 = Math.max(0.1, 1 + _UC95.tempBuffPct(target || {}, 'def') / 100); _tTaken95 = 1 + _UC95.tempBuffPct(target || {}, 'damageTaken') / 100; } catch (e) {} // Push #95: monster shells / domain debuffs are real
   if (target && typeof target.def === 'number' && target.def > 0) dmg = Math.max(5, Math.max(Math.floor(dmg * 0.25), dmg - Math.floor(target.def * _tDefMult95 * 0.35 * (1 - Math.min(0.6, (_pm74.armorPen || 0) / 100))))); // Push #103h: never below 25% of the roll
   if (target && _tTaken95 !== 1) dmg = Math.max(5, Math.floor(dmg * _tTaken95));
   if (target) { try { dmg = Math.max(1, dmg * require('../utils/UnifiedCombat').weakenTakenMult(target)); } catch (e) {} }
   if (target) { try { dmg = Math.max(1, dmg * require('../utils/JobSystem').targetMult(player, target, { boss: !!target.isBoss })); } catch (e) {} } // Push #95
   const isCrit = Math.random() < ((player.stats?.critChance || 2) + (_pm74.crit || 0) + _gearCritGR + _titleCritGR + _auraGR.crit + _critBuffGR(player)) / 100;
-  if (isCrit) dmg = Math.floor(dmg * (player.stats?.critDamage || 150) / 100);
+  if (isCrit) dmg = Math.floor(dmg * ((player.stats?.critDamage || 150) + _gearCritDmgGR + (_pm74.critDamage || 0) + require('../utils/UnifiedCombat').tempBuffPct(player,'critDamage')) / 100);
   if (target) { try { require('../utils/JobSystem').noteHit(player, true); target.lastHitBy = player.jid || player.id || target.lastHitBy; } catch (e) {} } // Push #95
   let synergyNotes = [];
   if (target) { try { const syn = require('../utils/StatusSynergy').bonusFor({ name: 'strike', description: 'basic strike' }, target); if (syn.mult !== 1) { dmg *= syn.mult; synergyNotes = syn.notes; } } catch (e) {} }
@@ -161,7 +202,8 @@ function playerDamage(player, skillName = null, target = null) {
   if (_pm74.procDmg > 0 && Math.random() * 100 < _pm74.procDmg) { const extra = Math.floor(dmg * 0.5); dmg += extra; procNote = `✨ Arcane proc +${extra}`; }
   if (procNote) synergyNotes = [...synergyNotes, procNote];
   try { if (dmg > 0) { const bw = require('../utils/ArmoryStore').wearWeapon(player); if (bw) synergyNotes = [...synergyNotes, `💥 *${player.name}'s ${bw.name}* SHATTERED — destroyed, lost for good`]; } } catch (e) {} // Push #102f (BUG-049)
-  return { damage: Math.floor(dmg), isCrit, synergyNotes, statuses: (_pm74.onHit || []) };
+  let _periodic=null;try{_periodic=require('../utils/UnifiedCombat').applyPeriodicEffects(player,target);if(_periodic.lines.length)synergyNotes.push(..._periodic.lines);}catch(e){}
+  return { damage: Math.floor(dmg), isCrit, synergyNotes, statuses: (_pm74.onHit || []), drained:_periodic?.drained||0, hpPercentLines:_periodic?.lines||[] };
 }
 
 // Push #88o: monsters can CRIT (10% base, +2% per rank step above E, ×1.5)
@@ -196,7 +238,7 @@ function liveSpeed(ent, jid = null) {
     try { base += Number(require('../utils/TitleSystem').getEquippedBoost(ent).speed) || 0; } catch (e) {}
     try { base += Number(require('../utils/ConstellationSystem').getSponsorBonus(ent).speed) || 0; } catch (e) {}
     try { const j = jid || ent.jid; if (j) base += Number(require('../utils/PetCombat').spdBonus(j)) || 0; } catch (e) {}
-    try { const pm = require('../utils/ClassPower').passiveMultipliers(ent); if (pm && pm.speed) base *= 1 + pm.speed / 100; } catch (e) {}
+    try { const pm = require('../utils/ClassPower').passiveMultipliers(ent); if (pm && pm.speed) base *= 1 + pm.speed / 100; if (pm && pm.formSpeed) base *= pm.formSpeed; } catch (e) {}
   }
   let m = 1;
   try { m *= 1 + require('../utils/UnifiedCombat').tempBuffPct(ent, 'speed') / 100; } catch (e) {}
@@ -299,7 +341,7 @@ function monsterDamage(monster, def, player = null) {
       // Push #89: DEF soaks 1:1 (was 0.5) — still capped at 60% of the hit. A
       // 200-DEF hunter vs a 500-ATK boss now takes ~300 instead of ~400.
       // Push #96g: ratio mitigation — DEF/(DEF+ATK), capped 70% (was flat soak ≤60%).
-      const _defEff = Math.floor((def || 5) * (1 + (pm.def || 0) / 100));
+      const _defEff = Math.floor((def || 5) * (1 + (pm.def || 0) / 100) * ((pm.formDef)||1));
       const _mit = Math.min(0.70, _defEff / (_defEff + Math.max(1, mAtk)));
       const floorDmg = Math.max(3, Math.floor((player.stats?.maxHp || 100) * 0.03));
       let raw = Math.max(floorDmg, Math.floor(mAtk * (1 - _mit)));
@@ -337,6 +379,7 @@ function afterMonsterHit(player, monster, dmg) {
   const _l103 = [];
   try { if (monsterDamage.last && monsterDamage.last.soakLines) { _l103.push(...monsterDamage.last.soakLines); delete monsterDamage.last.soakLines; } } catch (e) {}
   try { if (player && player.stats && (player.stats.hp || 0) <= 0) { const SM = require('../utils/Summons'); const _ls = SM.lichSave(player); if (_ls) _l103.push(_ls); } } catch (e) {}
+  try { const ny=require('../utils/SaiyanSystem').tryNeverYield(player,1); if(ny)_l103.push(`🧬 NEVER YIELD — survived at ${ny.hp} HP; ATK +50% for 2 turns`); } catch(e) {}
   try { require('../utils/ClassSnippets').noteHp(player); } catch (e) {} // Push #103b: Chronomancer timeline
   if (_l103.length) { const _rest = afterMonsterHit._inner ? afterMonsterHit._inner(player, monster, dmg) : []; return [..._l103, ..._rest]; }
   return afterMonsterHit._inner(player, monster, dmg);
@@ -357,8 +400,8 @@ afterMonsterHit._inner = function (player, monster, dmg) {
     try { player.statusEffects = []; } catch (e) {}
     lines.push(`🕊️ *REINCARNATION!* ${player.name} falls — and rises again at ${player.stats.hp.toLocaleString()}/${mx.toLocaleString()} HP${pm.reviveOnDeath.energy ? ' with full energy' : ''} (once per battle).`);
   }
-  if (pm.surviveLethal && (player.stats?.hp ?? 1) <= 0 && (!player._lethalUsedAt || Date.now() - player._lethalUsedAt > 2 * 3600e3)) {
-    player.stats.hp = 1; player._lethalUsedAt = Date.now();
+  if (pm.surviveLethal && (player.stats?.hp ?? 1) <= 0 && !player._undyingVigorUsed) {
+    player.stats.hp = 1; player._undyingVigorUsed = true;
     lines.push(`🛡️ *Unbreakable!* ${player.name} refuses to fall — survives at 1 HP (once per fight).`);
   }
   if (pm.reflect > 0 && dmg > 0 && monster && typeof monster.hp === 'number') {
@@ -531,6 +574,22 @@ function relationOf(sender, keyData, db) {
 }
 
 // ── Get / create the raid object on a gate ──────────────────────
+// Crimson Empress: Authority / Imperial Conquest live for ONE raid instance —
+// every stage of the same raid shares the id; a new raid (or a wipe/clear) starts fresh.
+function raidInstanceId(gate) {
+  if (!gate) return 'raid';
+  const started = gate.raid && gate.raid.startedAt ? gate.raid.startedAt : (gate.raid && gate.raid.createdAt ? gate.raid.createdAt : '');
+  return `${gate.id || gate.code || 'gate'}:${started}`;
+}
+function resetCrimsonRaid(db, gate) {
+  try {
+    const CE = require('../utils/CrimsonEmpressSystem');
+    for (const m of (gate && gate.raid && gate.raid.members) || []) {
+      const u = db?.users?.[m.id] || (typeof findUserByBare === 'function' ? findUserByBare(db, m.id) : null);
+      if (u) CE.clearRaid(u);
+    }
+  } catch (e) {}
+}
 function raidOf(gate, key, keyData) {
   try { if (gate.raid && gate.raid.status === 'recruiting' && !gate.raid.startedAt && raidIsGhost(gate)) { expireGhostRaid(gate, null); gate.raid = null; } } catch (e) {} // Push #103a (BUG-093): a 6h-old party that never started is rebuilt fresh
   if (!gate.raid) {
@@ -612,6 +671,7 @@ function wipeGate(gate, key, keyData, chatId, db) {
   try { for (const m of (gate.raid && gate.raid.members) || []) { const u = db?.users?.[m.id] || findUserByBare(db, m.id); if (u) { u.stats_history = u.stats_history || {}; u.stats_history.raidsWiped = (u.stats_history.raidsWiped || 0) + 1; } } } catch (e) {} // Push #96h-u
   try {
     if (gate.raid) { gate.raid.status = 'wiped'; gate.raid.clearedAt = Date.now(); gate.raid.endedAt = Date.now(); }
+    resetCrimsonRaid(db, gate);
     gate.active = false; gate.broken = true; gate.wiped = true; gate.brokenAt = Date.now(); gate.doublePending = false; // Push #96h-z20: a wiped gate is DONE wherever a reference lingers
     if (db?.activeGates) delete db.activeGates[gate.id];
     try { delete GateManager.activeGates[gate.id]; } catch (e) {}
@@ -834,7 +894,9 @@ function enter(sender, name, key, keyData, gate, db) {
     return { ok: false, error: '🔥 *This key is already consumed!*\n\nSingle-use: each key opens exactly one party. Buy a fresh gate for another run.' };
   }
   // Burn it now — committed from this point on (covers solo + /gateraid enter).
+  const _firstUse=!keyData.consumed;
   try { keyData.consumed = true; if (db?.gateKeys?.[key]) db.gateKeys[key].consumed = true; } catch (e) {}
+  if(_firstUse){try{require('../utils/GuildKeys').recordUse(db,keyData,sender,gate,gate?.raid?.chatId||gate?.chatId||keyData.dungeonChatId);}catch(e){}}
 
   // No-guild hunter (not a member of the owning guild, not an affiliate) → instant SOLO raid.
   if (rel === 'outsider') {
@@ -1527,6 +1589,10 @@ function supportCast(caster, casterJid, target, targetJid, skillName, gate, db, 
       let pct = Number(entry.healingPct) || 20;
       let recvBoost = 1;
       try { const CP = require('../utils/ClassPower'); recvBoost = 1 + ((CP.passiveMultipliers(u).healReceived || 0) / 100); } catch (e) {}
+      // Crimson Blood Throne: healing received is suppressed (domain −25% scaled,
+      // Royal Blood Suppression, plus the −25% Bloodline Supremacy cut on bleeding
+      // targets). Without this the debuff was display-only.
+      try { recvBoost *= require('../utils/CrimsonEmpressSystem').healReceivedMult(u); } catch (e) {}
       const max = effMax(u);
       const before = u.stats.hp || 0;
       if (_healsOther && u !== caster && before > 0 && before / max < HB.SEVERE_HP_PCT / 100) severeHealed = t.name;
@@ -1920,6 +1986,7 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
   if (!gate.raid) gate.raid = { members: [], mode: 'solo', leader: null, status: 'done' };
   gate.raid.status = 'done';
   gate.raid.clearedAt = Date.now();
+  resetCrimsonRaid(db, gate);
   gate.raid.loot = { nexus: guildNexus, crystals: guildCrystals, grossNexus: nexus, grossCrystals: crystals, destinationText, dest, contractPayouts, affiliatePayouts, wildPet, recovered };
   let doubleBoxes = [];
   if (gate.isDouble) { try { doubleBoxes = grantDoubleBoxes(gate, db); } catch (e) {} } // Push #96d: survivors pick a box
@@ -2189,7 +2256,8 @@ try {
   _laneSlot(monsterDamage, 'last', 'gr_mdLast'); _laneSlot(monsterDodges, 'last', 'gr_mdodgeLast');
   _laneSlot(playerDamage, 'lastMiss', 'gr_pdLastMiss'); _laneSlot(playerDamage, 'partyAllies', 'gr_pdAllies');
 } catch (e) {}
-module.exports = { __test: { boundedPayouts: _boundedPayouts }, understaffGate, understaffWarning, UNDERSTAFF_MIN, UNDERSTAFF_MULT, CREW_NEED, crewNeedFor, crewHpMult, _currentRaidTarget, currentTarget: _currentRaidTarget, raidIsGhost, expireGhostRaid, evictFromAllRaids, RECRUIT_TTL_MS, LEAK_MULT, LEAK_ATK_CUT, LEAK_REGEN_CHANCE: 0.90, LEAK_DOMAIN_CHANCE: 0.80,
+module.exports = {
+  raidInstanceId, resetCrimsonRaid, __test: { boundedPayouts: _boundedPayouts }, understaffGate, understaffWarning, UNDERSTAFF_MIN, UNDERSTAFF_MULT, CREW_NEED, crewNeedFor, crewHpMult, _currentRaidTarget, currentTarget: _currentRaidTarget, raidIsGhost, expireGhostRaid, evictFromAllRaids, RECRUIT_TTL_MS, LEAK_MULT, LEAK_ATK_CUT, LEAK_REGEN_CHANCE: 0.90, LEAK_DOMAIN_CHANCE: 0.80,
   findOtherRaid,
   SEVERITY_BAND, dayFlex, rollRedExtra,
   floorTreasure, RAID_NEXUS_BOOST, GATE_TUNE, RED_GATE_TUNE, LEAK_TUNE, BEAST_HP_BUFF, BEAST_ATK_BUFF, RED_GATE_CHANCE, DOUBLE_DUNGEON_CHANCE, LEAK_CHANCE, RED_GATE_TEXT, sealedReason, leakMonster, leakReveal, morphLeak, LEAK_EVADE, succeedLeader, takeLeaderNotice, doublePending, evolveDouble, grantDoubleBoxes, // Push #96d
