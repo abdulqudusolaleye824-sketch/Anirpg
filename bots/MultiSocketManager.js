@@ -18,6 +18,7 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion, // Push #105: live WA Web version — WhatsApp rejects the bundled / GitHub-pinned one with 405 (since 2026-11-30)
   Browsers,
   makeCacheableSignalKeyStore,
 } = require('@whiskeysockets/baileys');
@@ -292,8 +293,16 @@ function _waVersionTestReset() { _waVersion = null; _waVersionAt = 0; }
 async function getWaVersion() {
   if (_waVersion && Date.now() - _waVersionAt < WA_VERSION_TTL_MS) return _waVersion;
   try {
+    // 2026-11-30/12-01: WhatsApp retired the WA Web version that Baileys announces
+    // by default (its bundled build version and the baileys-version.json it fetches
+    // from GitHub master are both stale and are rejected AFTER the noise handshake).
+    // Result for every linked bot: connection closed 503 -> 405 at registration AND
+    // at plain login, so existing sessions died too and NO QR was ever offered.
+    // Fix (WhiskeySockets/Baileys#2679, #2731): ask the server itself which WA Web
+    // version is current via fetchLatestWaWebVersion() and announce that.
+    const fetcher = typeof fetchLatestWaWebVersion === 'function' ? fetchLatestWaWebVersion : fetchLatestBaileysVersion;
     const { version } = await Promise.race([
-      fetchLatestBaileysVersion(),
+      fetcher(),
       new Promise((_, rej) => {
         const t = setTimeout(() => rej(new Error('WA version fetch timed out (8s)')), 8000);
         if (t.unref) t.unref();
