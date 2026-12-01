@@ -32,18 +32,18 @@ const VALID_RANKS = Object.keys(AWAKENING_RANKS);
 
 // Push #94: what a hunter of `rank` at `level` has with NOTHING else on top —
 // rank base stats + the rank's per-level growth (same numbers LevelUpManager uses).
-const RANK_GROWTH_MULT = { E: 1.0, D: 1.1, C: 1.2, B: 1.35, A: 1.55, S: 1.8, SS: 2.7 };
+const RANK_GROWTH_MULT = { E: 1.0, D: 1.1, C: 1.2, B: 1.35, A: 1.55, S: 1.8 };
 function rankFloorAtLevel(rank, level) {
   const rd = AWAKENING_RANKS[rank] || AWAKENING_RANKS.E;
   const b = rd.baseStats || {};
   const m = RANK_GROWTH_MULT[rank] || 1;
   const L = Math.max(0, (Number(level) || 1) - 1);
   return {
-    hp: (b.hp || 80) + L * Math.floor(20 * m),
-    atk: (b.atk || 8) + L * Math.floor(6 * m),
-    def: (b.def || 5) + L * Math.floor(4 * m),
+    hp: (b.hp || 80) + L * Math.floor(10 * m),
+    atk: (b.atk || 8) + L * Math.floor(3 * m),
+    def: (b.def || 5) + L * Math.floor(2 * m),
     speed: b.speed || 90,
-    maxEnergy: (b.maxEnergy || 80) + L * Math.floor(10 * m),
+    maxEnergy: (b.maxEnergy || 80) + L * Math.floor(5 * m),
   };
 }
 

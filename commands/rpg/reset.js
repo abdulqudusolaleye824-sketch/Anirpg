@@ -42,7 +42,7 @@ const REVERSAL_WINDOW_MS = 48 * 60 * 60 * 1000;     // 48 hours
 // ═══════════════════════════════════════════════════════════════
 
 const JID_FIELDS = ['id', 'jid', 'user', 'target', 'sender', 'playerId', 'owner', 'leader', 'gmId', 'challenger', 'participant', 'hireJid', 'hiredJid'];
-const PROTECTED  = new Set(['users', 'userResetBackups', 'pendingBankRefunds', 'modResetCooldowns', 'botMods', 'botOwners', 'banlist', 'bannedUsers', 'linkedBots', 'authBackups', 'config']);
+const PROTECTED  = new Set(['users', 'userResetBackups', 'modResetCooldowns', 'botMods', 'botOwners', 'banlist', 'bannedUsers', 'linkedBots', 'authBackups', 'config']);
 const MODERATION = new Set(['mutedUsers', 'antiLinkStrikes', 'groupSettings', 'registeredGCs']);
 
 function norm(v) {
@@ -99,114 +99,6 @@ function scrubCollections(db, variants, log) {
       console.error(`[reset] could not scrub ${key}:`, e.message);
     }
   }
-}
-
-/** Snapshot banks a reset may delete or alter: the owner's whole bank and any account rows for the target. */
-function snapshotBanks(db, variants) {
-  const banks = [];
-  for (const [bankId, bank] of Object.entries((db && db.banks) || {})) {
-    if (!bank || typeof bank !== 'object') continue;
-    const owned = variants.has(norm(bank.owner));
-    const hasAccount = (Array.isArray(bank.accounts) ? bank.accounts : []).some(a => a && variants.has(norm(a.userId)));
-    if (owned || hasAccount) banks.push({ bankId, owned, bank: JSON.parse(JSON.stringify(bank)) });
-  }
-  return { banks };
-}
-
-/** Restore only missing bank data; never overwrite live accounts or balances. */
-function restoreBanks(db, snapshot, variants, log = []) {
-  if (!snapshot || !Array.isArray(snapshot.banks) || !snapshot.banks.length) return 0;
-  if (!db.banks || typeof db.banks !== 'object') db.banks = {};
-  let restoredBanks = 0, restoredAccounts = 0;
-  for (const rec of snapshot.banks) {
-    if (!rec || !rec.bankId || !rec.bank) continue;
-    const saved = JSON.parse(JSON.stringify(rec.bank));
-    const live = db.banks[rec.bankId];
-    if (!live) {
-      db.banks[rec.bankId] = saved;
-      restoredBanks++;
-      restoredAccounts += Array.isArray(saved.accounts) ? saved.accounts.length : 0;
-      continue;
-    }
-    if (!Array.isArray(live.accounts)) live.accounts = [];
-    const rows = (Array.isArray(saved.accounts) ? saved.accounts : []).filter(a =>
-      a && (rec.owned || variants.has(norm(a.userId)))
-    );
-    for (const row of rows) {
-      if (live.accounts.some(a => a && String(a.userId) === String(row.userId))) continue;
-      live.accounts.push(JSON.parse(JSON.stringify(row)));
-      restoredAccounts++;
-    }
-  }
-  if (restoredBanks || restoredAccounts) log.push(`bank data restored: ${restoredBanks} bank(s), ${restoredAccounts} account row(s)`);
-  return restoredBanks + restoredAccounts;
-}
-
-function _refundAmounts(account) {
-  return {
-    nexus: Math.max(0, Math.floor(Number(account && account.balance) || 0)),
-    mana: Math.max(0, Math.floor(Number(account && account.balanceMana) || 0)),
-  };
-}
-function _creditWallet(profile, nexus, mana) {
-  if (!profile) return;
-  if (nexus > 0) {
-    profile.gold = (Number(profile.gold) || 0) + nexus;
-    if (profile.inventory && typeof profile.inventory === 'object') profile.inventory.gold = profile.gold;
-  }
-  if (mana > 0) {
-    profile.manaCrystals = (Number(profile.manaCrystals || profile.manaStones) || 0) + mana;
-    profile.manaStones = profile.manaCrystals;
-  }
-}
-function applyPendingBankRefunds(db, playerId, profile, log = []) {
-  const pending = db && db.pendingBankRefunds && db.pendingBankRefunds[playerId];
-  if (!pending) return false;
-  const nexus = Math.max(0, Math.floor(Number(pending.nexus) || 0));
-  const mana = Math.max(0, Math.floor(Number(pending.mana) || 0));
-  _creditWallet(profile, nexus, mana);
-  delete db.pendingBankRefunds[playerId];
-  if (log && (nexus || mana)) log.push(`pending bank refund claimed: Nexus and Mana Stones credited`);
-  return true;
-}
-
-/** Refund bank balances only after the 48-hour restore window expires. */
-function processExpiredBankRefunds(db, now = Date.now()) {
-  if (!db || !db.userResetBackups) return 0;
-  let changed = 0;
-  for (const [resetJid, backup] of Object.entries(db.userResetBackups)) {
-    if (!backup || backup.bankRefundsProcessed || !backup.banks || !Array.isArray(backup.banks.banks)) continue;
-    if (!(Number(backup.expiresAt) > 0) || now < Number(backup.expiresAt)) continue;
-    const variants = jidVariants(resetJid);
-    let accountsRefunded = 0;
-    for (const rec of backup.banks.banks) {
-      if (!rec || !rec.bank || !(rec.owned || variants.has(norm(rec.bank.owner)))) continue;
-      const live = db.banks && db.banks[rec.bankId];
-      if (live && !variants.has(norm(live.owner))) continue; // protect a bank recreated under the same key
-      if (live) delete db.banks[rec.bankId];
-      for (const account of (Array.isArray(rec.bank.accounts) ? rec.bank.accounts : [])) {
-        const recipient = String(account && account.userId || '');
-        if (!recipient) continue;
-        const { nexus, mana } = _refundAmounts(account);
-        if (!nexus && !mana) continue;
-        const player = db.users && db.users[recipient];
-        if (player) _creditWallet(player, nexus, mana);
-        else {
-          if (!db.pendingBankRefunds) db.pendingBankRefunds = {};
-          const pending = db.pendingBankRefunds[recipient] || (db.pendingBankRefunds[recipient] = { nexus: 0, mana: 0, createdAt: now });
-          pending.nexus = (Number(pending.nexus) || 0) + nexus;
-          pending.mana = (Number(pending.mana) || 0) + mana;
-        }
-        accountsRefunded++;
-      }
-    }
-    backup.bankRefundsProcessed = true;
-    backup.bankRefundsProcessedAt = now;
-    backup.bankRefundedAccounts = accountsRefunded;
-    changed++;
-    if (accountsRefunded) console.log(`[reset] 48-hour bank closure refunded ${accountsRefunded} account(s); missing profiles have claimable pending refunds.`);
-  }
-  return changed;
 }
 
 /** Every *.json in the per-player data dirs is keyed by JID — sweep them all. */
@@ -419,9 +311,7 @@ function formatRemaining(ms) {
 
 // Exposed for the verification harness (same functions the command runs).
 module.exports = {
-  __test: { jidVariants, norm, entryMatches, scrubCollections, snapshotBanks, restoreBanks, processExpiredBankRefunds, applyPendingBankRefunds, wipeGuilds, restoreGuilds, wipeLiveSessions, sideFiles, snapshotSideFiles, restoreSideFiles, wipeSideFiles },
-  processExpiredBankRefunds,
-  applyPendingBankRefunds,
+  __test: { jidVariants, norm, entryMatches, scrubCollections, wipeGuilds, restoreGuilds, wipeLiveSessions, sideFiles, snapshotSideFiles, restoreSideFiles, wipeSideFiles },
   name: 'reset',
   description: '☠️ [Mod] Instantly wipe targeted user data (with 48-hr reversal & weekly mod cooldown)',
   usage: '/reset @user',
@@ -481,8 +371,6 @@ module.exports = {
 
       const backup = db.userResetBackups[targetJid];
       if (Date.now() > backup.expiresAt) {
-        // If the restore window expired before the periodic tick ran, finalize bank refunds before dropping the backup.
-        try { processExpiredBankRefunds(db, Date.now()); } catch (e) { console.error('[reset] expired bank refund failed:', e.message); }
         delete db.userResetBackups[targetJid];
         saveDatabase();
         return sock.sendMessage(chatId, {
@@ -494,9 +382,7 @@ module.exports = {
       // around them: the guild they owned, their roster seat, side-file rows)
       db.users[targetJid] = backup.data;
       const _rlog = [];
-      try { applyPendingBankRefunds(db, targetJid, db.users[targetJid], _rlog); } catch (e) { console.error('[reset] pending bank refund claim failed:', e.message); }
       try { restoreGuilds(db, backup.guilds, targetJid, _rlog); } catch (e) { console.error('[reset] guild restore failed:', e.message); }
-      try { restoreBanks(db, backup.banks, jidVariants(targetJid), _rlog); } catch (e) { console.error('[reset] bank restore failed:', e.message); }
       try { restoreSideFiles(backup.sideFiles); } catch (e) { console.error('[reset] side restore failed:', e.message); }
       delete db.userResetBackups[targetJid];
       saveDatabase();
@@ -560,12 +446,10 @@ module.exports = {
     const _variants = jidVariants(targetJid);
     const _log = [];
     const _guildSnapshot = wipeGuilds(db, targetJid, _variants, _log);
-    const _bankSnapshot = snapshotBanks(db, _variants);
     const _sideSnapshot = snapshotSideFiles(_variants);
     db.userResetBackups[targetJid] = {
       data: JSON.parse(JSON.stringify(targetUser)),
       guilds: _guildSnapshot,
-      banks: _bankSnapshot,
       sideFiles: _sideSnapshot,
       resetAt: Date.now(),
       expiresAt: Date.now() + REVERSAL_WINDOW_MS,

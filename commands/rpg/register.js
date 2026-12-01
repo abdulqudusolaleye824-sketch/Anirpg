@@ -144,7 +144,6 @@ function buildSuccessMsg(name, dob, rank, power, bonus, extra = {}) {
     ``,
     `💠 *START BONUS:*`,
     `💎 ${bonus.manaStones.toLocaleString()} Mana Stones`,
-    extra.bankRefundClaimed ? `🏦 Prior bank-reset refunds were credited to your wallet.` : null,
     `📈 ${bonus.upgradePoints} Upgrade Points`,
     `✏️ 1 Rename Card (for /setname or /guild rename)`,
     `🖼️ 1 Seticon Token (for /seticon)`,
@@ -335,8 +334,6 @@ async function finalize(sock, chatId, msg, db, saveDatabase, sender, pending, do
     power = calculatePowerRating(stats);
   }
   const player = buildPlayer(sender, name, rank, stats, bonus, dob, db);
-  let _bankRefundClaimed = false;
-  try { _bankRefundClaimed = require('./reset').applyPendingBankRefunds(db, sender, player); } catch (e) {}
   let referrerName = null;
   if (referrerId && db.users[referrerId]) {
     player.referredBy = referrerId;
@@ -351,7 +348,7 @@ async function finalize(sock, chatId, msg, db, saveDatabase, sender, pending, do
   try { saveDatabase(); } catch (e) {}
   RegState.clear(sender);
   await sendWelcomeDM(sock, sender, name, rank);
-  await sock.sendMessage(chatId, { text: buildSuccessMsg(name, dob, rank, power, bonus, { referrerName, bankRefundClaimed: _bankRefundClaimed }) }, { quoted: msg });
+  await sock.sendMessage(chatId, { text: buildSuccessMsg(name, dob, rank, power, bonus, { referrerName }) }, { quoted: msg });
   await sock.sendMessage(chatId, { text: buildCompleteMsg(name, rank) });
   return player;
 }

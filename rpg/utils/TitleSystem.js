@@ -313,9 +313,6 @@ const TITLES = {
   },
 };
 
-const RankedTitleCatalog = require('./RankedTitleCatalog');
-RankedTitleCatalog.buildCatalog(TITLES); // 50 rotating shop titles for each E–S rank; Mythic remains owner-granted.
-
 // ── Check and award all earned titles to a player. Returns newly earned titles.
 // Push #84: season-based legendary title from Astra Pass Premium tier 50.
 // "Season 1 Astra Champion", "Season 2 Astra Champion", … registered on demand
@@ -361,22 +358,18 @@ function checkAndAwardTitles(player) {
 // 10-26 (owner): title boosts ride the awakening-rank ladder (same multiplier as HP/ATK/DEF/Magic — E×1 … S×42.9, SS×64.3)
 // so a +35 ATK title is still worth something to a hunter with 12,000 ATK. %-type boosts (crit, critChance, speed …) stay flat.
 const LADDER_KEYS = new Set(['atk', 'def', 'maxHp', 'hp', 'magicPower']);
-const TITLE_BOOST_MULT = 2;
 function scaleBoost(boost, player) {
   if (!boost) return {};
   let m = 1; try { m = require('./RankPower').mult(player) || 1; } catch (e) {}
   const out = {};
-  for (const [k, v] of Object.entries(boost)) {
-    const doubled = Number(v) * TITLE_BOOST_MULT;
-    out[k] = LADDER_KEYS.has(k) ? Math.round(doubled * m) : doubled;
-  }
+  for (const [k, v] of Object.entries(boost)) out[k] = LADDER_KEYS.has(k) ? Math.round(Number(v) * m) : v;
   return out;
 }
 const BOOST_LABEL = { atk: 'ATK', def: 'DEF', speed: 'SPD', maxHp: 'HP', hp: 'HP', magicPower: 'MAGIC', crit: '% crit', critChance: '% crit', critDmg: '% crit DMG', evasion: '% evasion', luck: 'LUCK', energy: 'ENERGY', maxEnergy: 'ENERGY' };
 function boostDesc(titleId, player = null) {
   const def = TITLES[titleId]; if (!def) return '';
   if (!def.boost || !Object.keys(def.boost).length) return def.boostDesc || 'No stat boost';
-  const b = scaleBoost(def.boost, player);
+  const b = player ? scaleBoost(def.boost, player) : def.boost;
   return Object.entries(b).map(([k, v]) => `+${Number(v).toLocaleString()}${/^%/.test(BOOST_LABEL[k] || '') ? '' : ' '}${BOOST_LABEL[k] || k}`).join(', ') + (player ? '' : ' (×your rank)');
 }
 function getEquippedBoost(player) {
@@ -409,17 +402,15 @@ function listByRarity(rarity) {
 }
 
 // ── Compute the price a player must pay to buy a shop title ─
-function getShopPrice(titleId, ms = Date.now()) {
+function getShopPrice(titleId) {
   const def = TITLES[titleId];
   if (!def?.shop) return null;
-  return RankedTitleCatalog.getPrice(def, ms);
+  return def.shop.price;
 }
-function getDailyTitleStock(ms = Date.now()) { return RankedTitleCatalog.dailyTitles(ms, TITLES); }
-function canBuyTitleRank(playerRank, titleRank) { return RankedTitleCatalog.canBuyRank(playerRank, titleRank); }
 
 module.exports = {
-  scaleBoost, boostDesc, TITLE_BOOST_MULT,
-  ensureSeasonChampionTitle, getDailyTitleStock, canBuyTitleRank,
+  scaleBoost, boostDesc,
+  ensureSeasonChampionTitle,
   TITLES,
   RARITIES,
   checkAndAwardTitles,

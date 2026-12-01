@@ -1,9 +1,9 @@
 // ═══════════════════════════════════════════════════════════════
 // Push #88w — MONSTER-CLASS TRANSFORMATIONS
 // Six castable transformations replace the Lv.10/20/30/40/50/60 slots of the
-// Monster class ladder (every variant). Below Lv.15 only, a random BERSERK
-// Quarter Transformation may trigger; Lv.15+ hunters transform only by casting.
-// Transformations multiply ALL stats (ATK / DEF /
+// Monster class ladder (every variant), plus an INNATE passive: a random
+// Quarter Transformation (×5, 3 turns) that can trigger on any combat turn
+// and cannot be controlled. Transformations multiply ALL stats (ATK / DEF /
 // SPD / max HP, current HP scaled with it) for N turns, everywhere (raids,
 // dungeons, PvP). Stats are physically multiplied on the player and restored
 // when the form ends; a safety sweep reverts anything older than 20 min.
@@ -18,8 +18,8 @@ const TIERS = [
   { key: 'full',          level: 50, name: 'Full Transformation',             mult: 5, turns: 3 },
   { key: 'full_full',     level: 60, name: 'Complete Full Transformation',    mult: 5, turns: 10 },
 ];
-const PASSIVE_CHANCE = 0;             // deprecated compatibility export: no passive proc at Lv.15+
-const BERSERK_CHANCE = 0.47;          // per combat turn below Lv.15 only
+const PASSIVE_CHANCE = 0.08;          // per combat turn, when not transformed (Lv.10+)
+const BERSERK_CHANCE = 0.47;          // per combat turn below Lv.15; BERSERK is 0% from Lv.15 onward
 const BERSERK_LEVEL = 15;
 // Aftermath when ANY transformation ends: the body pays for it.
 const AFTERMATH = [{ type: 'weaken', duration: 10 }, { type: 'stun', duration: 2 }, { type: 'bleed', duration: 7 }];
@@ -57,8 +57,6 @@ function active(player) {
 
 function apply(player, tier, source = 'cast') {
   if (!player || !player.stats || !tier) return { ok: false, lines: [], error: 'No stats.' };
-  // Lv.15+ Monster hunters may still cast a form, but passive/pack procs are disabled.
-  if (source === 'passive' && Number(player.level || 1) >= BERSERK_LEVEL) return { ok: false, lines: [], error: 'Passive transformations end at Lv.15.' };
   const cur = active(player);
   if (cur) {
     if (cur.mult >= tier.mult) return { ok: false, lines: [], error: `Already transformed (*${cur.name}*, ${cur.turnsLeft} turn${cur.turnsLeft === 1 ? '' : 's'} left).` };
@@ -153,11 +151,6 @@ function tick(player) {
   if (!player || !player.stats) return lines;
   const t = player.transform;
   if (t) {
-    // If a hunter crosses Lv.15 mid-form, preserve the transformation but return control immediately.
-    if (t.berserk && Number(player.level || 1) >= BERSERK_LEVEL) {
-      t.berserk = false;
-      lines.push(`🧠 *${player.name || 'Hunter'}* has mastered the beast at Lv.${BERSERK_LEVEL} — BERSERK control ends; the form remains until it fades.`);
-    }
     if (Date.now() - (t.startedAt || 0) > MAX_AGE_MS) { const l = end(player, true, true); if (l) lines.push(l); return lines; }
     t.turnsLeft = (t.turnsLeft || 0) - 1;
     if (t.turnsLeft <= 0) { const l = end(player, true, true); if (l) lines.push(l); }
@@ -169,18 +162,16 @@ function tick(player) {
     }
     return lines;
   }
-  // Innate passive/BERSERK surge is for Monster hunters below Lv.15 only.
-  // At Lv.15+ all transformations are intentional casts; never roll a random form.
-  const level = Number(player.level || 1);
-  if (!isMonster(player) || level >= BERSERK_LEVEL) return lines;
-  let chance = BERSERK_CHANCE;
+  // Innate passive: random Quarter Transformation for any Monster-class hunter.
+  // Below Lv.15 it is a 47%/turn BERSERK surge; from Lv.15 an 8%/turn controlled one.
+  let chance = (player.level || 1) < BERSERK_LEVEL ? BERSERK_CHANCE : PASSIVE_CHANCE;
   // Push #92: PACK RULE — with another living Monster on the team the surge
   // chance is HALVED, but when it fires the whole pack rampages TOGETHER with
-  // a combo bonus (+25% ATK for the duration). Lv.15+ packmates are excluded.
-  const pack = packmates(player).filter(m => Number(m.level || 1) < BERSERK_LEVEL);
+  // a combo bonus (+25% ATK for the duration).
+  const pack = packmates(player);
   if (pack.length) chance *= PACK_CHANCE_MULT;
-  if (usedThisFight(player)) return lines; // one passive surge per fight
-  if (Math.random() < chance) {
+  if (isMonster(player) && usedThisFight(player)) return lines; // Push #103b: one surge per fight // Push #96h-z18: no innate surge while the transformation cooldown runs (was spamming transform→fizzle every turn)
+  if (isMonster(player) && Math.random() < chance) {
     const r = apply(player, TIERS[0], 'passive');
     if (r.ok) markUsed(player);
     if (r.ok) {
@@ -227,7 +218,7 @@ function cast(player, entry) {
   if ((player.level || 1) < tier.level) return { ok: false, lines: [], error: `*${tier.name}* unlocks at Lv.${tier.level}.` };
   // Push #96h-z12: ONE transformation cooldown everywhere (raids, instances, PvP, dungeons — the island has
   // the same rule in EventSystem): 1 h, 30 min for Pro. Upgrading tiers while still transformed stays free.
-  if (usedThisFight(player) && !active(player)) return { ok: false, lines: [], error: `🧬 You have already transformed this fight — passive surges below Lv.15 count toward the one-form limit.` };
+  if (usedThisFight(player) && !active(player)) return { ok: false, lines: [], error: `🧬 The beast already surfaced this fight — one transformation per raid (berserk surges count).` };
   const r = apply(player, tier, 'cast');
   if (r && r.ok) markUsed(player);
   return r;
@@ -241,11 +232,7 @@ function clearFightUse(player) { if (player) delete player.tfUsedFight; }
 function cooldownMsFor() { return 0; }
 function cooldownLeftMs(player) { return usedThisFight(player) && !active(player) ? 1 : 0; }
 
-function isBerserk(player) {
-  const t = active(player);
-  if (t && t.berserk && Number(player.level || 1) >= BERSERK_LEVEL) { t.berserk = false; return false; }
-  return !!(t && t.berserk);
-}
+function isBerserk(player) { const t = active(player); return !!(t && t.berserk); }
 const BERSERK_TEXT = '😈 You are BERSERK — the beast controls your body. You cannot command it until the transformation fades.';
 
 // Random move for a berserk hunter: an equipped attack pattern or an unlocked damage skill.
@@ -289,8 +276,8 @@ function rosterEntries(variant) {
     name: variant ? `${t.name}: ${variant}` : t.name,
     type: 'buff', maxPotency: t.mult, transform: t.key, unlocksAtLevel: t.level,
     energyCost: 30 + t.level, cooldown: 4,
-    effect: `• Transform into your ${variant || 'monster'} form: ×${t.mult} ATK, DEF, SPD · ×${HP_MULT} HP for ${t.turns} turns\n• One transformation per fight (passive surges count below Lv.${BERSERK_LEVEL})`,
-    description: `${t.name}${variant ? ` (${variant})` : ''} — the beast beneath the hunter surfaces. ATK/DEF/SPD ×${t.mult} and HP ×${HP_MULT} for ${t.turns} turns; random BERSERK surges are limited to Monster hunters below Lv.${BERSERK_LEVEL}. At Lv.${BERSERK_LEVEL}+, cast transformations at will.`,
+    effect: `• Transform into your ${variant || 'monster'} form: ×${t.mult} ATK, DEF, SPD · ×${HP_MULT} HP for ${t.turns} turns\n• One transformation per fight (berserk surges count)`,
+    description: `${t.name}${variant ? ` (${variant})` : ''} — the beast beneath the hunter surfaces. ATK/DEF/SPD ×${t.mult} and HP ×${HP_MULT} for ${t.turns} turns; Monster-class hunters may also surge into a Quarter form at random.`,
     animation: `🧬 Bones crack. Skin splits. The ${variant || 'monster'} takes over...\n👹 ${t.name.toUpperCase()}!`,
   }));
 }

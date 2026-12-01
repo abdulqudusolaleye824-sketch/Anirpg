@@ -51,7 +51,7 @@ module.exports = {
       const def = TITLES[match];
       const badge = getRarityBadge(match);
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎖️ *TITLE EQUIPPED!* 💎\n${UI.PRO_BAR}\n\n${badge.code} ${def.display}` : `🎖️ *TITLE EQUIPPED!*\n${UI.FREE_BAR}\n\n${badge.code} ${def.display}`)+`\n\n⚡ *Stat Boost:* ${_TSb.boostDesc(match, player)}\n\n💡 Your title shows in /profile, /rank, and PvP!\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO SHOWCASE* — ${def.display} equipped` : `\n${UI.upsell()}`)
+        text: (pro ? `${UI.PRO_BAR}\n🎖️ *TITLE EQUIPPED!* 💎\n${UI.PRO_BAR}\n\n${badge.code} ${def.display}` : `🎖️ *TITLE EQUIPPED!*\n${UI.FREE_BAR}\n\n${badge.code} ${def.display}`)+`\n\n⚡ *Stat Boost:* ${def.boostDesc}\n\n💡 Your title shows in /profile, /rank, and PvP!\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO SHOWCASE* — ${def.display} equipped` : `\n${UI.upsell()}`)
       }, { quoted: msg });
     }
 
@@ -64,22 +64,30 @@ module.exports = {
       return sock.sendMessage(chatId, { text: `✅ Unequipped *${was}*.` }, { quoted: msg });
     }
 
-    // ── /title all — compact catalog summary (rank pools are paged) ───
+    // ── /title all — show all available titles ───────────
     if (sub === 'all' || sub === 'list') {
-      const counts = ['E','D','C','B','A','S'].map(r => `${r}: ${Object.values(TITLES).filter(t => t.shop?.rank === r).length}`).join(' · ');
-      const txt = `${pro ? `${UI.PRO_BAR}\n🎖️ *TITLE CATALOG* 💎\n${UI.PRO_BAR}` : `🎖️ *TITLE CATALOG*\n${UI.FREE_BAR}`}\n${counts}\n\nThe shop has 50 titles per rank and rotates 5 per rank daily.\nUse */title E* (or D/C/B/A/S) to browse a rank, */titleshop* for today's stock, and */title* to see yours.\nMythic titles remain owner-granted only.\n${FRAME}`;
-      return sock.sendMessage(chatId, { text: txt }, { quoted: msg });
-    }
-
-    // ── /title <rank> — browse that rank's 50-title pool ───────────
-    if (/^[edcbas]$/.test(sub)) {
-      const list = Object.entries(TITLES).filter(([, def]) => def.shop?.rank === sub.toUpperCase());
-      let txt = `${FRAME}\n🎖️ *${sub.toUpperCase()}-RANK TITLE POOL* (${list.length})\n${FRAME}\n`;
-      for (const [id, def] of list) {
-        const have = owned.includes(id), eq = equipped === id;
-        txt += `${eq ? '✅' : have ? '🔓' : '🔒'} ${def.display}\n   ${_TSb.boostDesc(id, player)}${def.shop?.rotatesDaily ? ' · daily shop' : ''}\n`;
+      // Group by rarity
+      const byRarity = {};
+      for (const [id, def] of Object.entries(TITLES)) {
+        if (!byRarity[def.rarity]) byRarity[def.rarity] = [];
+        byRarity[def.rarity].push({ id, ...def });
       }
-      txt += `${FRAME}\nUse /titleshop to see today's 5 rotating offers for each rank.`;
+      const order = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+      let txt = pro ? `${UI.PRO_BAR}\n🎖️ *ALL TITLES* (${Object.keys(TITLES).length}) 💎\n${UI.PRO_BAR}\n` : `🎖️ *ALL TITLES* (${Object.keys(TITLES).length})\n${UI.FREE_BAR}\n`;
+      for (const rarity of order) {
+        const list = byRarity[rarity] || [];
+        if (!list.length) continue;
+        const badge = RARITIES[rarity];
+        txt += `\n${badge.code} *${badge.label.toUpperCase()}* ${badge.code}\n`;
+        for (const t of list) {
+          const have = owned.includes(t.id);
+          const eq   = equipped === t.id;
+          const icon = eq ? '✅' : have ? '🔓' : '🔒';
+          const shopTag = t.shop ? ' 🛒' : (t.grant === 'owner-only' ? ' 👑' : '');
+          txt += `${icon}${shopTag} ${t.display}\n   _${t.desc}_\n   ⚡ ${_TSb.boostDesc(t.id, player)}\n`;
+        }
+      }
+      txt += `\n${FRAME}\n✅ = Equipped  🔓 = Owned  🔒 = Locked\n🛒 = Shop  👑 = Owner-grant\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO SHOWCASE* — ${owned.length}/${Object.keys(TITLES).length} collected` : `\n${UI.upsell()}`);
       return sock.sendMessage(chatId, { text: txt }, { quoted: msg });
     }
 

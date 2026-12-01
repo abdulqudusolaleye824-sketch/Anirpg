@@ -53,9 +53,9 @@ ${FRAME}
 ${!ownedBank ? '🏦 /bank create [name] - Open your own bank\n   💵 ₦40,000 (paid outside the game) → Owner unlocks you with /ba\n\n' : ''}${!accountBank ? '💳 /bank register [bank] - Open account\n\n' : ''}`;
 
       if (accountBank) {
-        menu += `💠 /deposit [amount] [nexus|mana] - Deposit (default Nexus)
-   e.g. /deposit 1000  | /deposit 500 mana
-💸 /withdraw [amount] [nexus|mana] - Withdraw
+        menu += `💠 /bank deposit [amount] [nexus|mana] - Deposit (default Nexus)
+   e.g. /bank deposit 1000  | /bank deposit 500 mana
+💸 /bank withdraw [amount] [nexus|mana] - Withdraw
    (10% fee to bank owner)
    (1 hr cooldown, 30m Pro)
 \n`;
@@ -240,7 +240,7 @@ ${FRAME}
 - 1 hr cooldown between withdrawals
 - All earnings auto-deposit to bank
 ${FRAME}
-Use /deposit to add more!
+Use /bank deposit to add more!
 ${FRAME}`
       }, { quoted: msg });
 
@@ -283,7 +283,7 @@ ${FRAME}`
       // ✅ FIX: Validate amount first
       if (!amount || amount < 1) {
         return sock.sendMessage(chatId, {
-          text: '❌ Invalid amount!\n\nExample: /deposit 1000\n/deposit 500 mana'
+          text: '❌ Invalid amount!\n\nExample: /bank deposit 1000\n/bank deposit 500 mana'
         }, { quoted: msg });
       }
 
@@ -350,7 +350,7 @@ ${FRAME}`
       if (['mana','manastones','ms','crystals','crystal'].includes(wCurrency)) wCurrency='mana'; else wCurrency='nexus';
       if (!amount || amount < 1) {
         return sock.sendMessage(chatId, {
-          text: '❌ Invalid amount!\n\nExample: /withdraw 1000\n/withdraw 500 mana'
+          text: '❌ Invalid amount!\n\nExample: /bank withdraw 1000\n/bank withdraw 500 mana'
         }, { quoted: msg });
       }
 

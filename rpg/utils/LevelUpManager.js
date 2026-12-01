@@ -26,7 +26,6 @@ class LevelUpManager {
 
       if (player.xp >= xpNeeded) {
         player.level++;
-        player.progressionStatsVersion = 2; // new-rate profile; prevents a later restart from retroactively crediting these levels twice
     
     // ── Unlock skills at certain levels ──────────────────────
     // Push #103b: levels no longer unlock skills directly — the level's RUNE STONE drops instead
@@ -52,11 +51,11 @@ class LevelUpManager {
 
         // ── Rank-based stat gains per level ──────────────────────
         const rank = player.awakenRank || 'E';
-        const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8, SS:2.7 }[rank] || 1.0;
-        const hpGain     = Math.floor(20 * rankMult);
-        const atkGain    = Math.floor(6  * rankMult);
-        const defGain    = Math.floor(4  * rankMult);
-        const energyGain = Math.floor(10 * rankMult);
+        const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8 }[rank] || 1.0;
+        const hpGain     = Math.floor(10 * rankMult);
+        const atkGain    = Math.floor(3  * rankMult);
+        const defGain    = Math.floor(2  * rankMult);
+        const energyGain = Math.floor(5  * rankMult);
 
         player.stats.maxHp     += hpGain;
         player.stats.maxEnergy += energyGain;
@@ -674,11 +673,11 @@ class LevelUpManager {
   static async sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId) {
     const rank = player.awakenRank || 'E';
     const rankData = AWAKENING_RANKS[rank];
-    const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8, SS:2.7 }[rank] || 1.0;
-    const hpGain  = Math.floor(20 * rankMult) * levelsGained;
-    const atkGain = Math.floor(6  * rankMult) * levelsGained;
-    const defGain = Math.floor(4  * rankMult) * levelsGained;
-    const engGain = Math.floor(10 * rankMult) * levelsGained;
+    const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8 }[rank] || 1.0;
+    const hpGain  = Math.floor(10 * rankMult * levelsGained);
+    const atkGain = Math.floor(3  * rankMult * levelsGained);
+    const defGain = Math.floor(2  * rankMult * levelsGained);
+    const engGain = Math.floor(5  * rankMult * levelsGained);
 
     const lines = [
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
