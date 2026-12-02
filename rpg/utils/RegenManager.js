@@ -209,7 +209,9 @@ function applyPassiveRegen(player, db) {
   // so nothing accrues to be paid out when the fight ends.
   const battle = checkInBattle(player, db);
   let _saiyanFormActive=false;
-  try { const SS=require('./SaiyanSystem'); if(SS.isSaiyan(player)&&player.saiyanForm){_saiyanFormActive=!!SS.tickFormKi(player,now).active;} } catch(e) {}
+  // DJO revamp: form upkeep is per combat action (see markCombatAction → onCombatAction),
+  // never on the wall clock — a transformed Saiyan simply stays formed between fights.
+  try { const SS=require('./SaiyanSystem'); if(SS.isSaiyan(player)&&player.saiyanForm){_saiyanFormActive=true;} } catch(e) {}
   if (battle) {
     player.lastRegenTime = now;
     player.lastEnergyRegenTime = now;

@@ -99,7 +99,7 @@ ${FRAME}` + (pro ? '' : `\n${UI.upsell()}`)
         const revert = /^(?:revert|ki revert)$/i.test(skillName.trim());
         const form = SS.findForm(skillName.replace(/^ki\s+/i, '').trim());
         if (revert || form) {
-          if (!checkInBattle(player, db)) return sock.sendMessage(chatId, { text: '❌ Saiyan forms can only be changed during an active battle.' }, { quoted: msg });
+          // DJO revamp: forms can be changed and reverted anywhere; upkeep is per combat action, so nothing is exploitable out of combat.
           const previousForm=player.saiyanForm;
           const result = revert ? SS.revert(player) : SS.cast(player, form.name);
           if (!result.ok) return sock.sendMessage(chatId, { text: `❌ ${result.error}` }, { quoted: msg });
@@ -302,7 +302,8 @@ async function defaultHandler(sock, msg, player, skill, db, saveDatabase, getDat
     const UC76 = require('../../rpg/utils/UnifiedCombat');
     const SC76 = require('../../rpg/utils/SkillCatalog');
     const r76 = SC76.resolveSkill(player, skill.name, { silent: true });
-    const e76 = (r76 && r76.ok ? (r76.entry || r76.skill) : null) || skill;
+    let e76 = (r76 && r76.ok ? (r76.entry || r76.skill) : null) || skill;
+    try { const _SS = require('../../rpg/utils/SaiyanSystem'); if (_SS.isSaiyan(player)) { e76 = _SS.prepareSkillEntry(e76, player); if (e76.saiyanEffect === 'transformForm') { const _tr = _SS.cast(player, e76.formName || e76.name); resultText += `\n${_tr.ok ? _SS.transformationLine(_tr.form, player.name) : `❌ ${_tr.error}`}`; } else _SS.noteSkillCast(player, e76); } } catch (e2) {} // DJO revamp
     const tgt76 = player.dungeon?.currentBattle?.monster || { name: 'Target', tempBuffs: {} };
     const notes76 = UC76.applyMoveBuffs({ name: skill.name, buffs: e76.buffs || [], debuffs: player.dungeon?.currentBattle?.monster ? (e76.debuffs || []) : [], selfDebuffs: e76.selfDebuffs || [] }, player, tgt76);
     if (notes76.length) resultText += `\n${notes76.join('\n')}`;

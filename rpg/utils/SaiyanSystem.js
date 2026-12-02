@@ -9,8 +9,11 @@
 //   · Form multipliers: SS ×4 · SS2 ×5 · SS3 ×6 · SSG ×6.5 · SS4 ×6.8 · SSB ×7
 //     · Blue Evolved ×8 · Beast ×8.5 · Ultra Ego ×8.5 (rises to ×10 as HP falls)
 //     · UI Sign ×9 · MUI ×10 · Kaioken ×2 stacked on top of the current form.
-//   · Upkeep per 5 s of the form's tier: base 10 · ascended 15 · god 5 · ss4 20
-//     · transcendent 30. Not enough Ki → the form breaks (with aftermath).
+//   · Upkeep PER COMBAT ACTION (turn) of the form's tier: base 10 · ascended 15
+//     · god 5 · ss4 20 · transcendent 30. Each transformation SKILL level cuts
+//     · the upkeep by 20% multiplicatively and raises the form's ATK multiplier
+//     · by +25% (gentler than the ×1.75 ladder so MUI can't one-shot raids).
+//     · Not enough Ki → the form breaks (with aftermath). DJO revamp 1.0.244.
 //   · Aftermath: Weaken 5 (base) / 8 (ascended) / 10 (transcendent) + Bleed 3t,
 //     +1 turn each per 5 turns the form was held (max +3).
 // ═══════════════════════════════════════════════════════════════
@@ -33,7 +36,7 @@ const FORMS = [
   { name: 'Mastered Ultra Instinct', aliases: ['MUI'], level: 60, tier: 'transcendent', mult: 10, dodge: 70, oncePerFight: true },
 ];
 
-// Upkeep per 5 seconds, by tier (class guide).
+// Upkeep per combat action, by tier (class guide, per-turn revamp 1.0.244).
 const TIER_UPKEEP = { base: 10, ascended: 15, god: 5, ss4: 20, transcendent: 30 };
 const TIER_WEAKEN = { base: 5, ascended: 8, god: 8, ss4: 8, transcendent: 10 };
 const AFTERMATH_BLEED = 3;
@@ -44,7 +47,12 @@ const cc = (p) => { const raw = typeof p?.class === 'string' ? p.class : p?.clas
 function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function findForm(name) { const n = norm(name); return FORMS.find(f => norm(f.name) === n || (f.aliases || []).some(a => norm(a) === n)) || null; }
 function level(p) { return Math.max(1, Number(p?.level || p?.stats?.level || 1)); }
-function upkeepFor(f) { return f ? (TIER_UPKEEP[f.tier] || TIER_UPKEEP.base) : 0; }
+function upkeepFor(f, skillLevel) {
+  if (!f) return 0;
+  const base = TIER_UPKEEP[f.tier] || TIER_UPKEEP.base;
+  const lv = Math.max(1, Number(skillLevel) || 1);
+  return Math.max(1, Math.ceil(base * Math.pow(0.8, lv - 1))); // −20% per transformation skill level
+}
 
 /** Combat multipliers for the active form (Ultra Ego rises as HP falls; Kaioken stacks ×2). */
 function formMultiplier(p, form = p?.saiyanForm) {
@@ -57,7 +65,8 @@ function formMultiplier(p, form = p?.saiyanForm) {
   }
   if (f.name === 'Kaioken') return { atk: 2, def: 2, speed: 2, armorPen: 0, critDamage: 0, dodge: 0 };
   const k = p.saiyanKaioken ? 2 : 1;
-  return { atk: (f.atk || mult) * k, def: (f.def || mult) * k, speed: (f.speed || mult) * k, armorPen: f.armorPen || 0, critDamage: f.critDamage || 0, dodge: f.dodge || 0 };
+  const skillBoost = 1 + 0.25 * Math.max(0, (Number(p.saiyanFormSkillLevel) || 1) - 1); // DJO revamp: form skill level raises the form's damage bonus
+  return { atk: (f.atk || mult) * k * skillBoost, def: (f.def || mult) * k, speed: (f.speed || mult) * k, armorPen: f.armorPen || 0, critDamage: f.critDamage || 0, dodge: f.dodge || 0 };
 }
 
 /** Multipliers that are PHYSICALLY on the player's stats right now (1× when not applied). */
@@ -135,14 +144,25 @@ function reapplyFormStats(p) {
   return true;
 }
 
-function cast(p, name) {
+function cast(p, name, opts) {
   if (!cc(p)) return { ok: false, error: 'Saiyan forms are only available to Saiyan Warriors.' };
   const f = findForm(name); if (!f) return { ok: false, error: 'Unknown Saiyan form.' };
-  if (level(p) < f.level) return { ok: false, error: `${f.name} unlocks at level ${f.level}.` };
+  const _opts = opts || {};
+  // DJO revamp: a transformation rune stone (a bonus Ultra Instinct rune, e.g.) bypasses the level gate.
+  if (level(p) < f.level) {
+    let _learned = false;
+    try { _learned = require('./SkillRunes').isLearned(p, f.name); } catch (e) {}
+    if (!_learned) return { ok: false, error: `${f.name} unlocks at level ${f.level}.` };
+  }
+  let formSkillLevel = Math.max(1, Number(_opts.skillLevel) || 0);
+  if (!formSkillLevel) {
+    try { const _r = require('./SkillCatalog').resolveSkill(p, f.name, { allowLibrary: true }); formSkillLevel = Math.max(1, Number((_r && ((_r.entry && _r.entry.level) || (_r && _r.skill && _r.skill.level))) || 1) || 1); } catch (e) {}
+  }
   if (f.needsOozaru && !p.saiyanOozaruThisFight) return { ok: false, error: 'Super Saiyan 4 requires Great Ape (Oozaru) earlier in this fight.' };
   if (f.oncePerFight && p.saiyanMUIUsed) return { ok: false, error: 'Mastered Ultra Instinct has already been used this fight.' };
   const old = p.saiyanForm && findForm(p.saiyanForm);
-  const upkeep = upkeepFor(f);
+  if (f.name !== 'Kaioken') p.saiyanFormSkillLevel = formSkillLevel; else p.saiyanKaiokenSkillLevel = formSkillLevel;
+  const upkeep = upkeepFor(f, formSkillLevel);
   const reserve = upkeep;
   if (f.name === 'Kaioken') {
     // Kaioken STACKS ×2 on top of the form already held (guide), it does not
@@ -198,41 +218,32 @@ function upkeep(p) {
   if (!cc(p) || !p.saiyanForm) return null;
   const f = findForm(p.saiyanForm); if (!f) return endForm(p);
   if (Number(p.saiyanLegendarySurgeTurns) > 0) p.saiyanLegendarySurgeTurns--;
-  const cost = upkeepFor(f) + (p.saiyanKaioken ? upkeepFor(findForm('Kaioken')) : 0);
+  const cost = upkeepFor(f, Number(p.saiyanFormSkillLevel) || 1) + (p.saiyanKaioken ? upkeepFor(findForm('Kaioken'), Number(p.saiyanKaiokenSkillLevel) || 1) : 0);
   if ((Number(p.stats?.energy) || 0) < cost) { p.stats.energy = 0; const ended = endForm(p); return { ...ended, upkeep: cost, broke: true }; }
   p.stats.energy -= cost; p.saiyanFormTurns = (Number(p.saiyanFormTurns) || 0) + 1;
   const hpCost = f.hpCost || (p.saiyanKaioken && f.name !== 'Kaioken' ? 0.10 : 0);
   if (hpCost) { const max = Number(p.stats?.maxHp) || 100; p.stats.hp = Math.max(1, (Number(p.stats.hp) || 0) - Math.ceil(max * hpCost)); }
   if (f.regen) { const max = Number(p.stats?.maxHp) || 100; p.stats.hp = Math.min(max, (Number(p.stats.hp) || 0) + Math.floor(max * f.regen)); }
   let surge = false;
-  if (SURGE_FORMS.has(f.name) && !p.saiyanLegendarySurgeUsed && Math.random() < 0.20) { p.saiyanLegendarySurgeUsed = true; p.saiyanLegendarySurgeTurns = 2; surge = true; }
+  if (SURGE_FORMS.has(f.name) && !p.saiyanLegendarySurgeUsed && Math.random() < 0.50) { p.saiyanLegendarySurgeUsed = true; p.saiyanLegendarySurgeTurns = 2; surge = true; }
   return { form: f.name, upkeep: cost, tier: f.tier, surge };
 }
 
-// Transformations persist across PvP turns; upkeep is elapsed-time based, not per action.
-// While transformed, Ki regeneration is suppressed and the tier's upkeep is charged per 5 seconds.
+// Transformations persist across turns. DJO revamp: form upkeep is charged per combat ACTION (markCombatAction ->
+// onCombatAction), never on the wall clock — no more Ki drain while idling.
+// Kept as a compatibility shim for RegenManager's "is the Saiyan formed" check.
 function tickFormKi(p, now = Date.now()) {
   if (!cc(p) || !p.saiyanForm || !p.stats) return { active: false, drained: 0 };
   if (Number(p.stats.hp) <= 0) { const ended = endForm(p); return { active: false, drained: 0, ended: true, form: ended?.form }; }
-  let last = Number(p._saiyanKiTickAt) || now; if (!p._saiyanKiTickAt) p._saiyanKiTickAt = now;
-  const ticks = Math.floor(Math.max(0, now - last) / 5000); if (!ticks) return { active: true, drained: 0 };
-  p._saiyanKiTickAt = last + ticks * 5000;
-  let drained = 0;
-  for (let i = 0; i < ticks; i++) {
-    if (!p.saiyanForm) break;
-    const before = Math.max(0, Number(p.stats.energy) || 0);
-    const result = upkeep(p);
-    drained += Math.max(0, before - Math.max(0, Number(p.stats.energy) || 0));
-    if ((result && result.aftermath !== undefined) || !p.saiyanForm) return { active: false, drained, ended: true, form: result?.form };
-  }
-  return { active: !!p.saiyanForm, drained };
+  return { active: true, drained: 0 };
 }
 
-function resetFight(p) { if (!p) return; delete p.saiyanOozaruThisFight; delete p.saiyanMUIUsed; delete p.saiyanLegendarySurgeUsed; delete p.saiyanLegendarySurgeTurns; delete p.saiyanNeverYieldUsed; delete p.saiyanCharging; delete p.saiyanGenkiReady; delete p.saiyanGenkiReadyAt; delete p.saiyanKaioTurns; delete p.saiyanKaioHpPct; delete p._saiyanUpkeepAt; delete p.saiyanZenkaiStacks; delete p.saiyanPvpZenkaiTurn; }
+function resetFight(p) { if (!p) return; delete p.saiyanOozaruThisFight; delete p.saiyanMUIUsed; delete p.saiyanLegendarySurgeUsed; delete p.saiyanLegendarySurgeTurns; delete p.saiyanNeverYieldUsed; delete p.saiyanCharging; delete p.saiyanGenkiReady; delete p.saiyanGenkiReadyAt; delete p.saiyanKaioTurns; delete p.saiyanKaioHpPct; delete p._saiyanUpkeepAt; delete p.saiyanZenkaiStacks; delete p.saiyanPvpZenkaiTurn; delete p.saiyanCounterPct; delete p.saiyanCounterTurns; delete p.saiyanCounterFresh; delete p.saiyanCounterFired; delete p.saiyanFormSkillLevel; delete p.saiyanKaiokenSkillLevel; }
 function chargeUltraEgoHit(p, damage) { if (!cc(p) || findForm(p?.saiyanForm)?.name !== 'Ultra Ego' || !(Number(damage) > 0)) return 0; const cost = Math.ceil(Number(damage) * 0.10); p.stats.hp = Math.max(0, (Number(p.stats?.hp) || 0) - cost); if (p.stats.hp <= 0) endForm(p); return cost; }
-function prepareSkillEntry(entry, p) { if (!entry || !cc(p)) return entry; const out = { ...entry, buffs: (entry.buffs || []).map(x => ({ ...x })), debuffs: (entry.debuffs || []).map(x => ({ ...x })) }; if (entry.saiyanEffect === 'zenkaiSurge') { const pct = p.stats?.maxHp ? 100 * (Number(p.stats.hp || 0) / Number(p.stats.maxHp)) : 100; const stacks = Math.min(5, Math.floor((100 - pct) / 10)); const scale = Math.pow(1.75, Math.max(0, (Number(entry.level) || 1) - 1)); out.buffs = [{ stat: 'atk', amount: Math.round(10 * stacks * scale), duration: 3 }]; out.cleanse = 1; } if (entry.saiyanEffect === 'instantStep') { out.immuneTurns = 1; out.counterPct = 200; } if (entry.saiyanEffect === 'royalPresence') { out.damageTakenPct = Number(entry.selfDamageTakenPct) || 30; out.damageTakenTurns = Number(entry.duration) || 2; } return out; }
-function noteSkillCast(p, entry) { if (!cc(p) || !entry) return null; if (entry.saiyanEffect === 'kaioAura') { p.saiyanKaioTurns = 3; p.saiyanKaioHpPct = 8; } if (entry.saiyanEffect === 'instantStep') { p.saiyanCounterPct = Number(entry.counterPct) || 200; p.saiyanCounterTurns = 1; } if (entry.saiyanEffect === 'genkiBomb') { if (!p.saiyanGenkiReady) { p.saiyanCharging = true; p.saiyanGenkiReadyAt = Date.now() + 2500; return { charging: true }; } p.saiyanCharging = false; p.saiyanGenkiReady = false; p.saiyanGenkiReadyAt = 0; return { released: true }; } return null; }
-function onCombatAction(p) { if (!cc(p)) return null; let kaioLoss = 0; if (Number(p.saiyanKaioTurns) > 0) { const mx = Number(p.stats?.maxHp) || 100; kaioLoss = Math.ceil(mx * (Number(p.saiyanKaioHpPct) || 8) / 100); p.stats.hp = Math.max(1, (Number(p.stats.hp) || 0) - kaioLoss); p.saiyanKaioTurns--; if (!p.saiyanKaioTurns) delete p.saiyanKaioHpPct; } if (p.saiyanCharging && Date.now() >= (Number(p.saiyanGenkiReadyAt) || 0)) { p.saiyanGenkiReady = true; p.saiyanCharging = false; } return { kaioLoss, upkeep: null, genkiReady: !!p.saiyanGenkiReady }; }
+function prepareSkillEntry(entry, p) { if (!entry || !cc(p)) return entry; const out = { ...entry, buffs: (entry.buffs || []).map(x => ({ ...x })), debuffs: (entry.debuffs || []).map(x => ({ ...x })) }; if (entry.saiyanEffect === 'zenkaiSurge') { const pct = p.stats?.maxHp ? 100 * (Number(p.stats.hp || 0) / Number(p.stats.maxHp)) : 100; const stacks = Math.min(5, Math.floor((100 - pct) / 10)); const scale = Math.pow(1.75, Math.max(0, (Number(entry.level) || 1) - 1)); out.buffs = [{ stat: 'atk', amount: Math.round(10 * stacks * scale), duration: 3 }]; out.cleanse = true; out.usableWhileControlled = true; } if (entry.saiyanEffect === 'instantStep') { out.immuneTurns = 1; out.counterPct = 200; } if (entry.saiyanEffect === 'royalPresence') { out.damageTakenPct = Number(entry.selfDamageTakenPct) || 30; out.damageTakenTurns = Number(entry.duration) || 2; } return out; } // DJO revamp: Zenkai cleanses ALL debuffs & is castable while controlled
+function noteSkillCast(p, entry) { if (!cc(p) || !entry) return null; if (entry.saiyanEffect === 'kaioAura') { p.saiyanKaioTurns = 3; p.saiyanKaioHpPct = 8; } if (entry.saiyanEffect === 'instantStep') { p.saiyanCounterPct = Number(entry.counterPct) || 200; p.saiyanCounterTurns = 1; p.saiyanCounterFresh = true; } if (entry.saiyanEffect === 'genkiBomb') { if (!p.saiyanCharging) { p.saiyanCharging = true; p.saiyanGenkiReady = true; return { charging: true }; } p.saiyanCharging = false; p.saiyanGenkiReady = false; return { released: true }; } // DJO revamp: turn-based charge — next cast releases
+  return null; }
+function onCombatAction(p) { if (!cc(p)) return null; let kaioLoss = 0; if (Number(p.saiyanKaioTurns) > 0) { const mx = Number(p.stats?.maxHp) || 100; kaioLoss = Math.ceil(mx * (Number(p.saiyanKaioHpPct) || 8) / 100); p.stats.hp = Math.max(1, (Number(p.stats.hp) || 0) - kaioLoss); p.saiyanKaioTurns--; if (!p.saiyanKaioTurns) delete p.saiyanKaioHpPct; } if (p.saiyanCharging) p.saiyanGenkiReady = true; let formTick = null; try { if (p.saiyanForm) formTick = upkeep(p); } catch (e) {} if (p.saiyanCounterFresh) { delete p.saiyanCounterFresh; } else if (Number(p.saiyanCounterTurns) > 0) { p.saiyanCounterTurns--; if (p.saiyanCounterTurns <= 0) { delete p.saiyanCounterPct; delete p.saiyanCounterTurns; delete p.saiyanCounterFired; } } return { kaioLoss, upkeep: formTick && formTick.upkeep ? formTick.upkeep : 0, formBroke: !!(formTick && (formTick.broke || formTick.aftermath !== undefined)), form: formTick ? formTick.form : null, surge: !!(formTick && formTick.surge), genkiReady: !!p.saiyanGenkiReady }; }
 function tryNeverYield(p, incoming) { if (!cc(p) || !p.stats || p.saiyanNeverYieldUsed || !(Number(incoming) > 0) || Number(p.stats.hp) - Number(incoming) > 0) return null; p.saiyanNeverYieldUsed = true; const max = Number(p.stats.maxHp) || 100, target = Math.ceil(max * .35), hp = Number(p.stats.hp) || 0; const actual = Math.max(0, hp - target); if (hp < target) p.stats.hp = target; p.tempBuffs = p.tempBuffs || {}; p.tempBuffs.saiyanNeverYield = { stat: 'atk', amount: 50, duration: 3 }; return { damage: actual, hp: p.stats.hp, prevented: Math.max(0, Number(incoming) - actual) }; }
 function bossDamageMult(p, target) { if (!cc(p) || !target) return 1; const higher = target.isBoss || target.boss || rankValue(target.rank || target.tier) > rankValue(p.awakenRank || p.rank); return higher ? 1.2 : 1; }
 function rankValue(r) { return ({ F: 1, E: 2, D: 3, C: 4, B: 5, A: 6, S: 7, SS: 8, SSS: 9 })[String(r || '').toUpperCase()] || 0; }
@@ -280,7 +291,7 @@ function transformationLine(form, playerName = 'Saiyan') {
   const wk = TIER_WEAKEN[f.tier] || TIER_WEAKEN.base;
   const extra = [`${call.aura} *${playerName}* — ${call.lines[0]}`, ...call.lines.slice(1)];
   extra.push(multTxt);
-  extra.push(f.noAftermath ? `🟡 Upkeep ${upkeep} Ki / 5s · ✨ No post-form Weaken or Bleed` : `🟡 Upkeep ${upkeep} Ki / 5s · ⚠️ Aftermath: Weaken ${wk}t + Bleed ${AFTERMATH_BLEED}t (grows the longer you hold it)`);
+  extra.push(f.noAftermath ? `🟡 Upkeep ${upkeep} Ki / turn · ✨ No post-form Weaken or Bleed` : `🟡 Upkeep ${upkeep} Ki / turn · ⚠️ Aftermath: Weaken ${wk}t + Bleed ${AFTERMATH_BLEED}t (grows the longer you hold it)`);
   return extra.join('\n');
 }
 

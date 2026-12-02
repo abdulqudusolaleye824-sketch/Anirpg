@@ -1,3 +1,17 @@
+## 1.0.244 — Saiyan Warrior revamp: DJO field report (2026-12-02)
+- **Transformations castable anywhere** — the `/ki <form>` in-battle-only lock is gone; switch between forms or revert anytime (upkeep is per combat action now, so nothing is exploitable out of combat).
+- **PVP transformations & buff casts were dead, now fixed** — buff-typed Saiyan skills (all 15 transformations, Zenkai, Kaio Aura, Instant Step) took the instant support path in PvP, which never prepared the entry nor called the cast hook: forms never applied, Kaio Aura's HP burn never armed, Instant Step's counter never armed, Zenkai got no dynamic scaling and cleansed only 1 debuff. The instant path now runs the full pipeline (prepareSkillEntry → transformForm ⇒ SS.cast + call-out, else noteSkillCast). The same raw-entry support path was fixed in the classcmd dispatcher, Instance Dungeons and the Labyrinth.
+- **The bonus Ultra Instinct rune now actually unlocks the form** — the rune gate checked LEVEL ONLY for transformations, which is why a rune-granted Ultra Instinct Sign could never be cast. A learned transformation stone now bypasses the level gate in the menu, PvP, raids, dungeons and `/ki`.
+- **Upkeep is per combat ACTION** (was wall-clock every 5 s): no more Ki drain while idling; charged once per action via `markCombatAction`. Not enough Ki → form breaks (aftermath as before).
+- **Upgrading a transformation skill now matters**: each transformation skill level cuts its upkeep by 20% (multiplicative, min 1) and raises the form's ATK multiplier by +25%.
+- **Zenkai Surge**: cleanses ALL debuffs (was 1); castable while stunned/frozen/silenced/incapacitated — the willpower override bypasses the canAct/canUseSkills gates in raids, solo/boss/party dungeons and PvP (lock-in and resolution both).
+- **Legendary Surge**: trigger chance 20% → 50% per turn (ATK +50%, eligibility list unchanged, once per form cast).
+- **Instant Step**: evades the attack completely and counters for 200% ATK — the immunity barrier is no longer the whole skill; the evade works against immunity-pierce, and the counter window expires on your next action.
+- **Genki Bomb**: the charge is now turn-based — the first cast charges (0 damage), your next Genki cast releases; the old 2.5 s wall-clock arming timer is gone. Crowd-control immunity while charging is enforced in the central status engine (raids/dungeons/duels). Release hits all enemies for 600% ATK (numbers unchanged).
+- **Class stats buffed**: applied passive ATK +40 → +75, SPD +25 → +40, damage taken −25% → −35%; max bonuses HP 160 → 280, ATK 75 → 150, DEF 15 → 60, SPD 35 → 60, Energy 30 → 60.
+- **Senzu Bean** — new consumable: `/use senzu` restores 75% of max Ki, usable even mid-battle. Owner-granted (`inventory.senzuBeans` counter or a `Senzu Bean` item in the bag); no shop/drop source wired yet.
+- Note: transformations were never broken in the raid/dungeon/PvP support paths — the player-facing failures traced to (1) the out-of-battle `/ki` lock and (2) the level gate ignoring transformation rune stones; upkeep was wall-clock, Zenkai cleansed only 1 debuff, and Instant Step was a barrier without a counter.
+
 ## 1.0.243 — Crimson Empress guide reconciliation (2026-09-16)
 - Reconciles Crimson Empress skill names, aliases, descriptions and guide-authored animations with the supplied guide.
 - Corrects class/domain stats and raid mechanics: Authority stages, Conquest/AoE/DoT kill counting, domain-only Blood Extraction, target rules, Energy support, Cataclysm, Onslaught and Final Decree.

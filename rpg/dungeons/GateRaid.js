@@ -56,7 +56,7 @@ function playerDamage(player, skillName = null, target = null) {
     const _isSaiyan = Saiyan.isSaiyan(player);
     if (_isSaiyan && entry) entry = Saiyan.prepareSkillEntry(entry, player);
 
-    const _genkiReady = !!(_isSaiyan && entry && entry.saiyanEffect==='genkiBomb' && (player.saiyanGenkiReady || (player.saiyanCharging && Date.now()>=(Number(player.saiyanGenkiReadyAt)||0))));
+    const _genkiReady = !!(_isSaiyan && entry && entry.saiyanEffect==='genkiBomb' && player.saiyanCharging); // DJO revamp: turn-based charge
     const cd = _genkiReady ? {ready:true} : SC.onCooldown(player, entry || skill);
     if (!cd.ready) return { damage: 0, blocked: true, reason: `*${skill.name}* is on cooldown! (${Math.ceil(cd.msLeft / 1000)}s)` };
     const cost = _genkiReady ? 0 : (entry ? SC.effectiveCost(entry, player) : (skill.energyCost || 0));

@@ -358,6 +358,8 @@ function weakenTakenMult(entity) {
 
 function tryApplyEffect(attack, attacker, defender) {
   if (!attack.effect) return null;
+  // DJO revamp: charging a Genki Bomb or riding a Legendary Surge grants crowd-control immunity.
+  try { const _f = require('./SaiyanSystem').formFlags(defender); if (_f.ccImmune && /^(stun|freeze|paralyze|petrify|sleep|silence|root|charm|fear)$/i.test(String(attack.effect.type || ''))) { if (defender) defender._lastStatusBlock = 'Saiyan — crowd-control immune'; return null; } } catch (e) {}
   let chance = attack.effect.chance || 50;
   try { const CE=require('./CrimsonEmpressSystem'), r=CE.statusResistance(defender,attack.effect.type); if(r.immune){defender._lastStatusBlock='Imperial Tenacity';return null;} if(r.resist)chance*=1-r.resist/100; } catch(e) {}
   // Push #95: Enchanter procs more; Brawler resists CC; Beast King ignores FEAR.
@@ -665,7 +667,21 @@ async function playTurn(sock, chatId, o) {
       else {const m=CE.bossJudgmentMult(attacker,defender);if(m>1){result.damage=Math.floor(result.damage*m);_buffNotes.push('⚖️ Empress’s Judgment: +20% damage to a boss below 15% HP.');}}
     }
   } catch(e) {}
-  if (result.damage > 0 && move.immunityPierce && defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) {
+  // Saiyan Instant Step (DJO revamp) — evade the next attack completely, then counter for 200% ATK.
+  if (result.damage > 0 && Number(defender.saiyanCounterTurns) > 0) {
+    const _inc = result.damage; result.damage = 0;
+    const _pct = Number(defender.saiyanCounterPct) || 200;
+    if (defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) delete defender.tempBuffs.shield;
+    if (!defender.saiyanCounterFired) {
+      defender.saiyanCounterFired = true;
+      let _ctr = Math.floor((Number(defender.stats && defender.stats.atk) || 0) * _pct / 100);
+      try { const pmp = require('./ClassPower').passiveMultipliers(defender); _ctr = Math.floor(_ctr * (1 + (pmp.atk || 0) / 100) * (pmp.formAtk || 1)); } catch (e) {}
+      if (attacker.stats) attacker.stats.hp = Math.max(0, (Number(attacker.stats.hp) || 0) - _ctr);
+      _buffNotes.push(`Instant Step evaded ${_inc} damage and countered for ${_ctr}.`);
+    } else {
+      _buffNotes.push(`Instant Step evaded ${_inc} damage.`);
+    }
+  } else if (result.damage > 0 && move.immunityPierce && defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) {
     _buffNotes.push(`🌪️ *${moveName}* pierces damage immunity (the immunity itself remains).`);
   } else if (result.damage > 0 && defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) {
     const incoming=result.damage; result.damage=0; delete defender.tempBuffs.shield;

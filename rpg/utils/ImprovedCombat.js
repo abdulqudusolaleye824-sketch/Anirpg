@@ -57,7 +57,7 @@ class ImprovedCombat {
       SkillCatalog.canonicalClassName(attacker) || 'Unknown', skill.name);
 
     // ── Energy cost ───────────────────────────────────────────
-    const _genkiReady = !!(entry && entry.saiyanEffect === 'genkiBomb' && (attacker.saiyanGenkiReady || (attacker.saiyanCharging && Date.now() >= (Number(attacker.saiyanGenkiReadyAt) || 0))));
+    const _genkiReady = !!(entry && entry.saiyanEffect === 'genkiBomb' && attacker.saiyanCharging); // DJO revamp: turn-based charge
     let energyCost = entry ? SkillCatalog.effectiveCost(entry, attacker)
       : (skillInfo.dragonCost || skillInfo.manaCost || skillInfo.holyCost ||
          skillInfo.hungerCost  || skillInfo.rageCost || skillInfo.focusCost ||

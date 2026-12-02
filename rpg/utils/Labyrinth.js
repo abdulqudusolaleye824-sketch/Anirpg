@@ -121,7 +121,9 @@ function act(db, lab, player, jid, targetId = null, skillQuery = null) {
   let move = { name: 'Strike', power: 100, type: 'physical' }, entry = null;
   if (skillQuery) {
     const r = SC.resolveSkill(player, skillQuery); if (!r.ok) return { ok: false, error: r.error || `❌ Unknown skill.` };
-    entry = r.entry; move = { name: entry.name, power: entry.damagePct || 120, type: entry.element || 'physical' };
+    entry = r.entry;
+    try { const SS = require('./SaiyanSystem'); if (SS.isSaiyan(player)) { const _pre = SS.prepareSkillEntry(entry, player); Object.assign(entry, _pre); if (entry.saiyanEffect === 'transformForm') { const _tr = SS.cast(player, entry.formName || entry.name); lines.push(_tr.ok ? SS.transformationLine(_tr.form, player.name) : `❌ ${_tr.error}`); } else SS.noteSkillCast(player, entry); } } catch (e2) {} // DJO revamp
+    move = { name: entry.name, power: entry.damagePct || 120, type: entry.element || 'physical' };
     const cost = Number(entry.energyCost || entry.cost || 0); if (cost && (player.stats.energy || 0) < cost) { player.stats.energy = player.stats.maxEnergy || 100; lines.push(`⚡ The labyrinth refills your energy (free).`); }
     if (cost) player.stats.energy = Math.max(0, (player.stats.energy || 0) - cost);
     if (entry.type === 'heal' || (entry.healingPct || 0) > 0 || (entry.buffs || []).length) { try { const sf = SC.applySupportFields(entry, player, player, { name: player.name }); lines.push(...sf.lines); } catch (e) {} if (entry.healingPct) { const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + Math.floor(_max(player) * entry.healingPct / 100)); lines.push(`💚 *${entry.name}*: +${player.stats.hp - b} HP (${player.stats.hp}/${_max(player)})`); } }

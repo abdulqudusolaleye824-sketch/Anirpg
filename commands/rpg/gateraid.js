@@ -872,6 +872,7 @@ module.exports = {
       } catch (e) {}
       let _grCanAct = { canAct: true, reason: null };
       try { _grCanAct = require('../../rpg/utils/UnifiedCombat').canAct(player); } catch(e){}
+      try { if (!_grCanAct.canAct && action === 'skill' && /saiyan\s+zenkai\s+surge/i.test(String(skillArg || ''))) _grCanAct = { canAct: true, reason: 'zenkai-willpower' }; } catch (e) {} // DJO revamp: Zenkai Surge overrides crowd control
       // Batch-47: a stunned hunter loses their STRIKE, but the battle
       // still plays out — the monster below still counter-attacks.
       if (!_grCanAct.canAct) {

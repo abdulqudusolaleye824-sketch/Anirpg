@@ -1290,8 +1290,9 @@ module.exports = {
           delete db.soloDungeons[sender]; try { require('../../rpg/utils/Summons').clear(player); require('../../rpg/utils/Transformation').clearFightUse(player); } catch (e) {} saveDatabase();
           return sock.sendMessage(chatId, { text: `${log}\n${FRAME}\n💀 *DEFEATED on Floor ${sd.currentFloor}!*\n${FRAME}\n📦 Kept 50% of earned rewards.\n💠 Nexus: +${Math.floor((sd.totalNexus || 0) * 0.5).toLocaleString()}\n/use — recover` }, { quoted: msg });
         } }
-        if (!fx.canAct) { log += `❌ ${player.name} cannot act!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
-        if (!fx.canUseSkills) { log += `🤐 ${player.name} is SILENCED — skills locked!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
+        const _zenkaiAct = (() => { try { return /saiyan\s+zenkai\s+surge/i.test(String((args || []).join(' '))); } catch (e) { return false; } })(); // DJO revamp
+        if (!fx.canAct && !_zenkaiAct) { log += `❌ ${player.name} cannot act!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
+        if (!fx.canUseSkills && !_zenkaiAct) { log += `🤐 ${player.name} is SILENCED — skills locked!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
 
         const className = typeof player.class === 'string' ? player.class : player.class?.name  || 'Awaiting';
         // Build player entity with artifact bonuses applied
@@ -1470,8 +1471,9 @@ module.exports = {
       let log = '';
       if (fx.messages.length) log += fx.messages.join('\n') + '\n\n';
       { const _sl = _succumbLine(player); if (_sl) return handlePlayerDeath(sock, chatId, party, dungeon, db, saveDatabase, msg, sender, log + _sl + '\n'); } // Push #97 (BUG-007)
-      if (!fx.canAct) { log += `❌ ${player.name} cannot act!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
-      if (!fx.canUseSkills) { log += `🤐 ${player.name} is SILENCED — skills locked!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
+      const _zenkaiAct = (() => { try { return /saiyan\s+zenkai\s+surge/i.test(String((args || []).join(' '))); } catch (e) { return false; } })(); // DJO revamp
+      if (!fx.canAct && !_zenkaiAct) { log += `❌ ${player.name} cannot act!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
+      if (!fx.canUseSkills && !_zenkaiAct) { log += `🤐 ${player.name} is SILENCED — skills locked!`; return sock.sendMessage(chatId, { text: log }, { quoted: msg }); }
 
       const className = typeof player.class === 'string' ? player.class : player.class?.name  || 'Awaiting';
       const pEnt = { name: player.name, stats: player.stats, skills: player.skills, class: { name: className }, awakenRank: player.awakenRank, hunterRank: player.hunterRank, rank: player.rank, level: player.level, inventory: player.inventory, jid: player.jid || sender, tempBuffs: (player.tempBuffs = player.tempBuffs || {}), energyType: player.energyType || 'Energy', /* Fix (10-26, BUG-176): rank-locked skills read the hunter's awakening rank; self-buffs land on the REAL player (shared tempBuffs) */ statusEffects: player.statusEffects || [] };

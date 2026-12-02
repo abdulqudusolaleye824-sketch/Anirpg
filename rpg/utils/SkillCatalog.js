@@ -1206,7 +1206,7 @@ function toPlayerSkill(player, entry) {
 // drop below the rank and the skill closes, climb back and it reopens).
 function isUnlockedFor(player, entry) {
   if (!player || !entry) return false;
-  if (entry.saiyanEffect === 'transformForm') return canonicalClassName(player) === 'Saiyan Warrior' && (Number(player.level) || 1) >= (Number(entry.requiredLevel) || 1);
+  if (entry.saiyanEffect === 'transformForm') { if (canonicalClassName(player) !== 'Saiyan Warrior') return false; const _req = Number(entry.requiredLevel) || 1; if ((Number(player.level) || 1) >= _req) return true; try { return require('./SkillRunes').isLearned(player, entry.formName || entry.name); } catch (e) { return false; } } // DJO revamp: a bonus transformation rune (Ultra Instinct) bypasses the level gate
   let SR = null; try { SR = require('./SkillRunes'); } catch (e) { return false; }
   if (!SR.isLearned(player, entry.name)) return false;
   if (entry.rankReq && !SR.rankMeets(player, entry.rankReq)) return false;

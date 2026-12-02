@@ -407,7 +407,8 @@ module.exports = {
       // turn auto-skips (opponent still acts). No energy, no cooldown spent.
       {
         const _fxL = UC.canAct(player);
-        if (!_fxL.canAct) {
+        let _zenkaiAct = false; try { _zenkaiAct = /saiyan\s+zenkai\s+surge/i.test(String(args.slice(1).join(' '))); } catch (e) {} // DJO revamp
+        if (!_fxL.canAct && !_zenkaiAct) {
           const _lbl = { frozen: '❄️ FROZEN', stunned: '💫 STUNNED', paralyzed: '🔱 PARALYZED', feared: '😱 FEARED' }[_fxL.reason] || '💫 STUNNED';
           battle.pendingAction = { type: 'attack', arg: null, _skip: true, _cc: _fxL.reason };
           saveDatabase();
@@ -431,7 +432,7 @@ module.exports = {
           return sock.sendMessage(chatId, { text: `❌ ${_res.error}\n\n${player.energyColor || '💙'} Energy: ${player.stats?.energy || 0}/${player.stats?.maxEnergy || 0}` }, { quoted: msg });
         }
         const _entry = _res.entry || _res.skill;
-        const _genkiRelease = _entry.saiyanEffect === 'genkiBomb' && (player.saiyanGenkiReady || (player.saiyanCharging && Date.now() >= (Number(player.saiyanGenkiReadyAt)||0)));
+        const _genkiRelease = _entry.saiyanEffect === 'genkiBomb' && !!player.saiyanCharging; // DJO revamp: next cast releases (turn-based)
         const _cost = _genkiRelease ? 0 : SCv.effectiveCost(_entry, player);
         if ((player.stats?.energy || 0) < _cost) {
           return sock.sendMessage(chatId, { text: `❌ Not enough ${player.energyType || 'energy'} for *${_entry.name}*!\nNeed ${_cost}, you have ${player.stats?.energy || 0}.\n💡 It refills out of battle only (${require('../../rpg/utils/RegenManager').getEnergyRegenRate(player.awakenRank || 'E')}/s at ${player.awakenRank || 'E'}-Rank).` }, { quoted: msg });
@@ -451,7 +452,16 @@ module.exports = {
         if (_isSup) {
           if (false && battle.supportTurn === (battle.turn || 1)) { /* 10-30 (owner): no per-turn limit — energy + cooldowns are the only brakes */ player.stats.energy += _cost; try { SCv.clearCooldown && SCv.clearCooldown(player, _entry); } catch (e) {} return sock.sendMessage(chatId, { text: `❌ One support cast per turn — lock in your attack now (/pvp attack or a damaging skill).` }, { quoted: msg }); }
           battle.supportTurn = battle.turn || 1;
-          const _ent2 = { ...(_res.entry || _res.skill), level: _res.skill.level || 1 };
+          let _ent2 = { ...(_res.entry || _res.skill), level: _res.skill.level || 1 };
+          let _tfLine = null;
+          try { const _SS = require('../../rpg/utils/SaiyanSystem');
+            if (_SS.isSaiyan(player)) {
+              _ent2 = _SS.prepareSkillEntry(_ent2, player);
+              if (_ent2.saiyanEffect === 'transformForm') { const _tr = _SS.cast(player, _ent2.formName || _ent2.name); _tfLine = _tr.ok ? _SS.transformationLine(_tr.form, player.name) : `❌ ${_tr.error}`; }
+              else _SS.noteSkillCast(player, _ent2);
+            }
+          } catch (e) {}
+          if (_tfLine) { saveDatabase(); return sock.sendMessage(chatId, { text: [`✨ *${player.name}* ascends — instant, no turn spent.`, _tfLine, ``, `⚡ −${_cost} energy · now lock in your move: /pvp attack or /pvp skill <damaging skill>`].join('\n'), mentions: [sender] }, { quoted: msg }); }
           const _mv = applyPvpSupport(_ent2, player, SCv.levelBonus(_ent2), SCv, opp);
           saveDatabase();
           const _lines = [`✨ *${player.name}* casts *${_entry.name}* — instant, no turn spent.`, ...(_mv._supportLines || []), ``, `⚡ −${_cost} energy · now lock in your move: /pvp attack or /pvp skill <damaging skill>`];
@@ -617,7 +627,7 @@ async function resolveTurn(sock, chatId, p1, p2, db, saveDatabase) {
       if (entry && require('../../rpg/utils/SaiyanSystem').isSaiyan(player)) {
         const SS=require('../../rpg/utils/SaiyanSystem'); entry=SS.prepareSkillEntry(entry,player);
         if(entry.saiyanEffect==='genkiBomb') {
-          const ready=!!(player.saiyanGenkiReady || (player.saiyanCharging && Date.now()>=(Number(player.saiyanGenkiReadyAt)||0)));
+          const ready=!!player.saiyanCharging; // DJO revamp: turn-based charge
           SS.noteSkillCast(player,entry);
           if(!ready) return {name:entry.name,flavour:'Charging',description:'Charges the Genki Bomb for one turn',dmgMult:0,atkMult:1,defMult:1,speedMult:1,critMult:1,accuracy:100,isSkill:true,saiyanChargeOnly:true,saiyanEffect:'genkiBomb',energyCost:0,cooldownMs:0,cooldownSec:0};
         } else SS.noteSkillCast(player,entry);
@@ -687,6 +697,8 @@ async function resolveTurn(sock, chatId, p1, p2, db, saveDatabase) {
 
   const act1 = battle1?.pendingAction;
   const act2 = battle2?.pendingAction;
+  const _zenkai1 = !!(act1 && /saiyan\s+zenkai\s+surge/i.test(String(act1.skillName || act1.arg || act1.name || ''))); // DJO revamp
+  const _zenkai2 = !!(act2 && /saiyan\s+zenkai\s+surge/i.test(String(act2.skillName || act2.arg || act2.name || ''))); // DJO revamp
   const _fx1 = UC.canAct(p1);
   const _fx2 = UC.canAct(p2);
   const cd1 = m1 && m1.id ? UC.isOnCooldown(p1, m1.id) : { onCd: false };
@@ -700,7 +712,7 @@ async function resolveTurn(sock, chatId, p1, p2, db, saveDatabase) {
     p1Skipped = true;
     skipMsg1 = act1._cc ? `${({ frozen: '❄️', stunned: '💫', paralyzed: '🔱', feared: '😱' })[act1._cc] || '💫'} *${name1} is ${String(act1._cc).toUpperCase()} and cannot move!* Turn skipped.` : `⏳ *${name1}'s attack failed — no move locked in 20s. Turn skipped (0 dmg, status -1).`;
     res1 = { damage: 0, missed: false, crit: false, effective: 'skipped', _skipped: true };
-  } else if (!_fx1.canAct) {
+  } else if (!_fx1.canAct && !_zenkai1) {
     p1Skipped = true;
     { const _m1 = { frozen: ['❄️', 'FROZEN solid'], stunned: ['💫', 'STUNNED'], paralyzed: ['🔱', 'PARALYZED'], feared: ['😱', 'FEARED'] };
       const [_e1, _w1] = _m1[_fx1.reason] || ['💫', 'STUNNED'];
@@ -715,7 +727,7 @@ async function resolveTurn(sock, chatId, p1, p2, db, saveDatabase) {
     p2Skipped = true;
     skipMsg2 = act2._cc ? `${({ frozen: '❄️', stunned: '💫', paralyzed: '🔱', feared: '😱' })[act2._cc] || '💫'} *${name2} is ${String(act2._cc).toUpperCase()} and cannot move!* Turn skipped.` : `⏳ *${name2}'s attack failed — no move locked in 20s. Turn skipped (0 dmg, status -1).`;
     res2 = { damage: 0, missed: false, crit: false, effective: 'skipped', _skipped: true };
-  } else if (!_fx2.canAct) {
+  } else if (!_fx2.canAct && !_zenkai2) {
     p2Skipped = true;
     { const _m2 = { frozen: ['❄️', 'FROZEN solid'], stunned: ['💫', 'STUNNED'], paralyzed: ['🔱', 'PARALYZED'], feared: ['😱', 'FEARED'] };
       const [_e2, _w2] = _m2[_fx2.reason] || ['💫', 'STUNNED'];

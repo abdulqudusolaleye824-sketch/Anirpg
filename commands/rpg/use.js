@@ -8,6 +8,7 @@
 //   /use higher       — use Higher Health Potion (50% HP)
 //   /use heal         — use highest available Health Potion
 //   /use energy       — use an Energy Potion
+//   /use senzu        — Senzu Bean: +75% max Ki, usable even mid-battle
 //   /use revive       — use a Revive Token
 //   /use GVC --gold   — use Gold Guild Victory Card
 // ═══════════════════════════════════════════════════════════════
@@ -42,6 +43,29 @@ module.exports = {
 
     const fullText = (args.join(' ') || '').toLowerCase();
     const action   = args[0]?.toLowerCase();
+
+    // ═══════════════════════════════════════
+    // 🥝 USE SENZU BEAN — energy regen, even in battle (DJO revamp)
+    // ═══════════════════════════════════════
+    if (action === 'senzu' || action === 'senzubean' || action === 'senzu-bean') {
+      const inv = player.inventory;
+      const beanItems = (inv.items || []).filter(i => i && /senzu/i.test(String(i.name || '')));
+      const beans = (inv.senzuBeans || 0) + beanItems.reduce((n, i) => n + Math.max(1, Number(i.count || i.qty || i.quantity || 1)), 0);
+      if (beans <= 0) {
+        return sock.sendMessage(chatId, { text: '❌ You have no Senzu Beans!\n\n🥝 Senzu Beans restore 75% of max Ki, even mid-battle.\nAsk an owner — drops/shop coming later.' }, { quoted: msg });
+      }
+      if ((inv.senzuBeans || 0) > 0) { inv.senzuBeans--; }
+      else if (beanItems.length) {
+        const bi = beanItems[0]; const qty = Math.max(1, Number(bi.count || bi.qty || bi.quantity || 1));
+        if (qty > 1) { bi.count = qty - 1; } else { const idx = (inv.items || []).indexOf(bi); if (idx >= 0) inv.items.splice(idx, 1); }
+      }
+      const _mx = Number(player.stats?.maxEnergy) || 100;
+      const _before = Number(player.stats?.energy) || 0;
+      const _gain = Math.max(1, Math.ceil(_mx * 0.75));
+      player.stats.energy = Math.min(_mx, _before + _gain);
+      saveDatabase();
+      return sock.sendMessage(chatId, { text: `${FRAME}\n🥝 *SENZU BEAN!*\n${FRAME}\n+${player.stats.energy - _before} ${player.energyType || 'Ki'} → ${player.stats.energy}/${_mx}\n${player.energyColor || '🟡'} The bean hums — Ki surges back to 75%, right in the middle of the fight.` }, { quoted: msg });
+    }
 
     // ═══════════════════════════════════════
     // 🛠️ USE MENDING STONE
@@ -185,6 +209,7 @@ ${FRAME}
 /use medium        - Use Medium HP Potion (25% HP)
 /use higher        - Use Higher HP Potion (50% HP)
 /use heal          - Use highest available HP Potion
+/use senzu         - Use a Senzu Bean (+75% Ki, even in battle)
 /use energy        - Show energy regen status (potions scrapped)
 /use revive        - Use Revive Token
 /use GVC --gold    - Gold Victory Card (150k Nexus + 30k MS + 2× GP 3d)

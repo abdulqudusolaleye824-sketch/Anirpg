@@ -368,7 +368,7 @@ function passiveMultipliers(player) {
     out.formDodge = fm.dodge; out.armorPen += fm.armorPen; out.critDamage = (out.critDamage || 0) + fm.critDamage; out.dodge += fm.dodge;
   } } catch (e) {}
   const q = quality(player);
-  if (baseClassName(player) === "Saiyan Warrior") { out.atk += 40 * q / 100 + ((player.pvpBattle && Number(player.saiyanPvpZenkaiTurn) === Number(player.pvpBattle.turn)) ? 1 : 0); out.atk += Math.max(0, Math.min(15, Number(player.saiyanZenkaiPct) || 0)); out.speed += 25 * q / 100; out.dmgTaken -= 25 * q / 100; out.critDamage = (out.critDamage || 0) + 25 * q / 100; out.damageVsBoss = 20; out.statusResist = Number(player.saiyanLegendarySurgeTurns) > 0 ? 100 : 40; if (Number(player.saiyanLegendarySurgeTurns) > 0) { out.atk += 50; out.lifesteal += 20; } }
+  if (baseClassName(player) === "Saiyan Warrior") { out.atk += 75 * q / 100 + ((player.pvpBattle && Number(player.saiyanPvpZenkaiTurn) === Number(player.pvpBattle.turn)) ? 1 : 0); out.atk += Math.max(0, Math.min(15, Number(player.saiyanZenkaiPct) || 0)); out.speed += 40 * q / 100; out.dmgTaken -= 35 * q / 100; out.critDamage = (out.critDamage || 0) + 25 * q / 100; out.damageVsBoss = 20; out.statusResist = Number(player.saiyanLegendarySurgeTurns) > 0 ? 100 : 40; if (Number(player.saiyanLegendarySurgeTurns) > 0) { out.atk += 50; out.lifesteal += 20; } }
   const hpPct = player.stats && player.stats.maxHp ? ((player.stats.hp || 0) / player.stats.maxHp) * 100 : 100;
   // Crimson Empress passives are structured rules, not prose-inferred bonuses.
   if (baseClassName(player) === 'Crimson Empress') {

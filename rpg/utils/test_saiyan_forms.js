@@ -55,7 +55,7 @@ function saiyan(level = 60) {
   assert.ok(Math.abs(p.stats.atk - pure) <= 2, `revert after rebuild left ${p.stats.atk} (pure ${pure})`);
 }
 
-// ── 3. upkeep is the tier's cost per 5 s (guide: 10 / 15 / 5 / 20 / 30) ──
+// ── 3. upkeep is the tier's cost per combat action (guide: 10 / 15 / 5 / 20 / 30) ──
 {
   const cases = [['Super Saiyan', 10], ['Super Saiyan 3', 15], ['Super Saiyan Blue', 5], ['Super Saiyan 4', 20], ['Mastered Ultra Instinct', 30]];
   for (const [form, cost] of cases) {
@@ -64,9 +64,9 @@ function saiyan(level = 60) {
     const r = SS.cast(p, form);
     assert.ok(r.ok, `${form}: ${r.error}`);
     const before = p.stats.energy;
-    const t = SS.tickFormKi(p, Date.now() + 5000);
+    const t = SS.onCombatAction(p); // DJO revamp: upkeep is per action, not wall-clock
     assert.strictEqual(before - p.stats.energy, cost, `${form}: upkeep ${before - p.stats.energy} != ${cost}`);
-    assert.ok(t.active, `${form} ended unexpectedly`);
+    assert.ok(p.saiyanForm, `${form} ended unexpectedly`);
   }
 }
 
@@ -75,8 +75,8 @@ function saiyan(level = 60) {
   const p = saiyan();
   SS.cast(p, 'Super Saiyan 3');       // ascended → Weaken 8 + Bleed 3
   p.stats.energy = 5;                  // less than the 15 upkeep
-  const t = SS.tickFormKi(p, Date.now() + 5000);
-  assert.ok(t.ended && !p.saiyanForm, 'form should break when Ki runs out');
+  const t = SS.onCombatAction(p);
+  assert.ok(t.formBroke && !p.saiyanForm, 'form should break when Ki runs out');
   const wk = p.statusEffects.find(e => e.type === 'weaken');
   const bl = p.statusEffects.find(e => e.type === 'bleed');
   assert.ok(wk && bl, 'aftermath statuses missing');
@@ -103,7 +103,7 @@ function saiyan(level = 60) {
   assert.ok(SS.cast(p, 'Kaioken').ok);
   assert.strictEqual(p.stats.atk, Math.round(ssAtk * 2), 'Kaioken must stack ×2 on Super Saiyan');
   const hpBefore = p.stats.hp;
-  SS.tickFormKi(p, Date.now() + 5000);
+  SS.onCombatAction(p);
   assert.ok(hpBefore - p.stats.hp >= Math.ceil(p.stats.maxHp * 0.10), 'Kaioken HP upkeep missing');
 }
 

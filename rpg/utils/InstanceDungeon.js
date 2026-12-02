@@ -297,6 +297,7 @@ async function act(player, skillQuery, hooks = null) {
     if (built.pattern) { try { UC.setCooldown(player, built.pattern.id, built.pattern); } catch (e) {} }
     if (built.isSupport) {
       const e = built.entry;
+      try { const SS = require('./SaiyanSystem'); if (SS.isSaiyan(player)) { const _pre = SS.prepareSkillEntry(e, player); Object.assign(e, _pre); if (e.saiyanEffect === 'transformForm') { const _tr = SS.cast(player, e.formName || e.name); lines.push(_tr.ok ? SS.transformationLine(_tr.form, player.name) : `❌ ${_tr.error}`); } else SS.noteSkillCast(player, e); } } catch (e2) {} // DJO revamp
       if (e.type === 'heal' || (e.healingPct || 0) > 0) { let _hr=1;try{_hr=require('./CrimsonEmpressSystem').healReceivedMult(player);}catch(err){} const amt = Math.floor(_max(player) * ((e.healingPct || 20) / 100) * (SC.levelBonus(e).healMult || 1) * _hr); const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + amt); lines.push(`💚 *${e.name}* — +${player.stats.hp - b} HP → ${player.stats.hp}/${_max(player)}`); }
       try { for (const n of UC.applyMoveBuffs({ name: e.name, buffs: e.buffs || [], debuffs: [], selfDebuffs: e.selfDebuffs || [] }, player, player)) lines.push(n); } catch (er) {}
       try { const sf = SC.applySupportFields(e, player, player, { name: player.name }); lines.push(...sf.lines); } catch (er) {}
