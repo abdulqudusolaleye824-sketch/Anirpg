@@ -1,7 +1,8 @@
 'use strict';
 
 const Perms = require('../../utils/permissions');
-const GKM = require('../../rpg/dungeons/GateKeyManager');
+const PlayerKey = require('../../rpg/utils/PlayerKey');
+const Target = require('../../utils/target');
 const GR = require('../../rpg/dungeons/GateRaid');
 const CombatReset = require('../../rpg/utils/CombatReset');
 
@@ -9,22 +10,18 @@ function jidOf(msg) {
   const c = msg?.message?.extendedTextMessage?.contextInfo || msg?.message?.imageMessage?.contextInfo || msg?.message?.videoMessage?.contextInfo || {};
   return c.mentionedJid?.[0] || c.participant || null;
 }
-function norm(j) { return GKM.normaliseJid(j); }
 function findPlayer(db, jid) {
-  if (!db?.users || !jid) return null;
-  const bare = norm(jid);
-  if (db.users[jid]) return { id: jid, player: db.users[jid] };
-  const key = Object.keys(db.users).find(k => norm(k) === bare || norm(db.users[k]?.jid || db.users[k]?.id) === bare);
+  const key = PlayerKey.resolve(db, jid);
   return key ? { id: key, player: db.users[key] } : null;
 }
-function same(a, b) { return !!norm(a) && norm(a) === norm(b); }
+function same(a, b, db) { return PlayerKey.same(db, a, b); }
 function clearTeamBattle(targetId, db) {
   let cleared = false;
   try {
     const TP = require('../../rpg/utils/TeamPvp');
     for (const [id, battle] of TP._battles || []) {
       const members = [...(battle.A?.members || []), ...(battle.B?.members || [])];
-      if (!members.some(j => same(j, targetId))) continue;
+      if (!members.some(j => same(j, targetId, db))) continue;
       battle.ended = true; battle.status = 'ended';
       for (const j of members) {
         const found = findPlayer(db, j);
@@ -36,9 +33,9 @@ function clearTeamBattle(targetId, db) {
     }
     for (const [chatId, lobby] of TP._lobbies || []) {
       const before = [...(lobby.A || []), ...(lobby.B || [])].length;
-      lobby.A = (lobby.A || []).filter(j => !same(j, targetId));
-      lobby.B = (lobby.B || []).filter(j => !same(j, targetId));
-      if (lobby.leader && same(lobby.leader, targetId)) lobby.leader = lobby.A[0] || lobby.B[0] || null;
+      lobby.A = (lobby.A || []).filter(j => !same(j, targetId, db));
+      lobby.B = (lobby.B || []).filter(j => !same(j, targetId, db));
+      if (lobby.leader && same(lobby.leader, targetId, db)) lobby.leader = lobby.A[0] || lobby.B[0] || null;
       if (before !== lobby.A.length + lobby.B.length) cleared = true;
       if (!lobby.A.length && !lobby.B.length) TP._lobbies.delete(chatId);
     }
@@ -49,14 +46,14 @@ function clearPartyBattles(targetId, db) {
   let cleared = false;
   for (const [id, party] of Object.entries(db.parties || {})) {
     const members = party.members || [];
-    const has = members.some(m => same(typeof m === 'object' ? (m.id || m.jid) : m, targetId));
+    const has = members.some(m => same(typeof m === 'object' ? (m.id || m.jid) : m, targetId, db));
     if (!has) continue;
-    party.members = members.filter(m => !same(typeof m === 'object' ? (m.id || m.jid) : m, targetId));
-    if (party.leader && same(party.leader, targetId)) party.leader = party.members[0]?.id || party.members[0] || null;
+    party.members = members.filter(m => !same(typeof m === 'object' ? (m.id || m.jid) : m, targetId, db));
+    if (party.leader && same(party.leader, targetId, db)) party.leader = party.members[0]?.id || party.members[0] || null;
     if (db.partyBattles?.[id] || db.partyBattles?.[party.id]) {
       const battleId = db.partyBattles[id] ? id : party.id;
       const battle = db.partyBattles[battleId];
-      if (battle) { battle.members = (battle.members || []).filter(m => !same(typeof m === 'object' ? (m.id || m.jid) : m, targetId)); battle.status = battle.members?.length ? battle.status : 'ended'; if (!battle.members?.length) delete db.partyBattles[battleId]; }
+      if (battle) { battle.members = (battle.members || []).filter(m => !same(typeof m === 'object' ? (m.id || m.jid) : m, targetId, db)); battle.status = battle.members?.length ? battle.status : 'ended'; if (!battle.members?.length) delete db.partyBattles[battleId]; }
     }
     cleared = true;
   }
@@ -82,14 +79,14 @@ module.exports = {
     const chatId = msg.key.remoteJid;
     const db = getDatabase();
     if (!Perms.isBotMod(db, sender)) return sock.sendMessage(chatId, { text: '❌ MODS ONLY.' }, { quoted: msg });
-    const targetJid = jidOf(msg) || args.find(a => /@/.test(a)) || null;
-    if (!targetJid) return sock.sendMessage(chatId, { text: 'Usage: */cb @hunter* or reply to their message with */cb*.' }, { quoted: msg });
-    if (Perms.isBotOwner(db, targetJid)) return sock.sendMessage(chatId, { text: '❌ Owners cannot be targeted.' }, { quoted: msg });
-    const found = findPlayer(db, targetJid);
+    const targetRef = Target.resolve(msg, args) || jidOf(msg);
+    if (!targetRef) return sock.sendMessage(chatId, { text: 'Usage: */cb @hunter*, reply to their message with */cb*, or use */cb <phone number>*.' }, { quoted: msg });
+    const found = findPlayer(db, targetRef);
+    if (found && Perms.isBotOwner(db, found.id)) return sock.sendMessage(chatId, { text: '❌ Owners cannot be targeted.' }, { quoted: msg });
     if (!found) return sock.sendMessage(chatId, { text: '❌ That hunter is not registered.' }, { quoted: msg });
     const { id, player: p } = found;
     const report = [];
-    const matches = (a, b) => same(a, b);
+    const matches = (a, b) => same(a, b, db);
 
     // PvP, including reciprocal state and timed invites.
     let pvpCleared = false;

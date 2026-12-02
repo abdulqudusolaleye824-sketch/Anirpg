@@ -1,0 +1,11 @@
+const assert=require("assert");const S=require("./SaiyanSystem");const U=require("./UnifiedCombat");
+const p={class:"Saiyan Warrior",level:100,rank:"S",stats:{hp:100,maxHp:100,energy:1000,maxEnergy:1000,atk:100,def:50,speed:100}};
+assert(S.isSaiyan(p));
+assert.equal(S.chargeUltraEgoHit(p,100),0);assert.equal(p.stats.hp,100);
+assert.equal(S.bossDamageMult(p,{isBoss:true}),1.2);
+assert.equal(U.calcMoveDamage(p,{stats:{hp:100,maxHp:100,atk:50,def:1,speed:1},rank:"E"},{name:"charge",saiyanChargeOnly:true,dmgMult:5}).damage,0);
+const foe={name:"foe",stats:{hp:20,maxHp:100,atk:1,def:1,speed:1},rank:"E"};
+const m=U.calcMoveDamage(p,foe,{name:"test",dmgMult:1,isSkill:true,atkMult:1,defMult:1,speedMult:1,critMult:1,accuracy:100});assert(m.damage>0);
+const deadlier={class:"Saiyan Warrior",stats:{hp:20,maxHp:100},tempBuffs:{}};const ny=S.tryNeverYield(deadlier,30);assert(ny);assert.equal(ny.damage,0);assert.equal(deadlier.stats.hp,35);assert(deadlier.saiyanNeverYieldUsed);
+assert.equal(S.chargeUltraEgoHit(p,100),0);
+console.log("Saiyan combat hook tests passed");

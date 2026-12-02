@@ -16,19 +16,16 @@ function _guildOf(db, jid) { try { return require('./GuildContractManager').reso
 /** Stamp guild-less keys with the owner's guild (one-time per key). Returns how many were migrated. */
 function migrate(db) {
   let n = 0;
+  // Trim historical verbose records to the agreed minimal audit schema.
+  if (db && db.guildKeyLogs && typeof db.guildKeyLogs === "object") { for (const [bucket, logs] of Object.entries(db.guildKeyLogs)) { if (!Array.isArray(logs)) { delete db.guildKeyLogs[bucket]; continue; } db.guildKeyLogs[bucket] = logs.slice(-50).map(e => ({ key: String(e?.key || ""), usedBy: String(e?.usedBy || e?.jid || "unknown"), usedAt: Number(e?.usedAt) || 0 })); } }
   const _stamp = (k, name) => { k.guildName = name; k.migratedToGuildAt = Date.now(); n++; try { if (GKM.activeKeys && GKM.activeKeys[k.key]) GKM.activeKeys[k.key].guildName = name; } catch (e) {} };
   for (const k of Object.values(db?.gateKeys || {})) {
     if (!k || !k.ownedBy) continue;
     const g = _guildOf(db, k.ownedBy) || (() => { const u = db.users?.[k.ownedBy]; return u && u.guild ? { name: u.guild } : null; })();
     if (!k.guildName) { if (g && g.name) _stamp(k, g.name); continue; }
     if (!_live(k)) continue;
-    // Push #103k (BUG-141/149): a key bought from the buyer's OWN pocket follows the buyer (it is personal);
-    // a guild-paid key whose guild no longer exists (merged / disbanded / renamed) pools into the owner's new guild.
-    const same = g && g.name && String(g.name).toLowerCase() === String(k.guildName).toLowerCase();
-    if (same) continue;
-    if (k.paymentSource === 'personal' && !k.isAffiliate && g && g.name) { _stamp(k, g.name); continue; }
-    let exists = null; try { exists = GKM.findGuild(db, k.guildName); } catch (e) {}
-    if (!exists && g && g.name) _stamp(k, g.name);
+    // Once assigned, a key is bound to its purchase guild. A member changing guilds,
+    // leaving, or the original guild being renamed/disbanded never migrates it.
   }
   return n;
 }
@@ -56,6 +53,19 @@ function visible(db, sender) {
 }
 function soonestOfRank(keys, rank) { const r = String(rank || '').toUpperCase(); return (keys || []).find(k => String(k.gateRank || '').toUpperCase() === r) || null; }
 function ranksHeld(keys) { return RANKS.filter(r => (keys || []).some(k => String(k.gateRank || '').toUpperCase() === r)); }
+function recordUse(db, keyData, sender, gate, chatId) {
+  if(!db||!keyData)return null;
+  migrate(db);
+  const guildName=String(keyData.guildName||'').trim();if(!guildName)return null;
+  db.guildKeyLogs=db.guildKeyLogs||{};const guild=GKM.findGuild(db,guildName);
+  const bucket=String(guild?.id||guildName).toLowerCase();const arr=Array.isArray(db.guildKeyLogs[bucket])?db.guildKeyLogs[bucket]:[];
+  const user=db.users?.[sender]||Object.values(db.users||{}).find(u=>u&&GKM.normaliseJid(u.jid)===GKM.normaliseJid(sender));
+  // Minimal audit record per owner request: key used, timestamp, and by whom only.
+  const entry={key:String(keyData.key||''),usedBy:String(user?.name||sender),usedAt:Date.now()};
+  db.guildKeyLogs[bucket]=arr.concat(entry).slice(-50);return entry;
+}
+function history(db,guildName){migrate(db);const g=GKM.findGuild(db,guildName);const key=String(g?.id||guildName||'').toLowerCase();return Array.isArray(db?.guildKeyLogs?.[key])?db.guildKeyLogs[key].slice(-50).reverse():[];}
+function logsText(entries,guildName){const lines=[`🔎 *${String(guildName||'GUILD').toUpperCase()} — LAST ${entries.length} GATE KEY USES*`,''];for(const [i,e]of entries.entries()){lines.push(`${i+1}. ${new Date(Number(e.usedAt)||0).toLocaleString('en-GB',{timeZone:'Africa/Lagos'})} WAT · *${e.usedBy}* used key \`${e.key||'?'}\``);}if(!entries.length)lines.push('No gate key uses recorded yet.');return lines.join('\n');}
 
 function keyCard(k, { pro = false, FRAME = '✦ ━━━━━━━━━━━━━━ ✦' } = {}) {
   let rd = null; try { rd = require('../dungeons/GateManager').GATE_RANKS[k.gateRank]; } catch (e) {}
@@ -73,4 +83,4 @@ function listText(keys, { pro = false, FRAME = '✦ ━━━━━━━━━�
   lines.push(FRAME, `📌 In a registered dungeon GC: */party create --<CODE>*`, `⚠️ Anyone holding a code can use it — guard it.`);
   return lines.join('\n');
 }
-module.exports = { RANKS, migrate, pool, access, visible, soonestOfRank, ranksHeld, keyCard, listText, _live };
+module.exports = { RANKS, migrate, pool, access, visible, soonestOfRank, ranksHeld, keyCard, listText, recordUse, history, logsText, _live };

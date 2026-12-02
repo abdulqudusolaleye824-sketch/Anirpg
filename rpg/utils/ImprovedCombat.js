@@ -26,6 +26,30 @@ class ImprovedCombat {
     }
     const skill = res.skill;
     let entry = res.entry || SkillCatalog.buildRoster(attacker).find(r => r.name === skill.name) || null;
+    const _Saiyan = require('./SaiyanSystem');
+    // Monster form skills must be real transformations in solo/party dungeons too,
+    // not generic support moves that spend energy and leave stats unchanged.
+    if(entry&&!_Saiyan.isSaiyan(attacker)){
+      try{
+        const TF=require('./Transformation');
+        if(TF.isTransformSkill(entry)){
+          const cost=SkillCatalog.effectiveCost(entry,attacker);
+          if((Number(attacker.stats?.energy)||0)<cost)return {success:false,message:`❌ Not enough ${attacker.energyType||'energy'} — need ${cost}, have ${attacker.stats?.energy||0}.`};
+          const cd=this.checkCooldown(attacker,skill.name);if(!cd.ready)return {success:false,message:cd.message};
+          const tr=TF.cast(attacker,entry);if(!tr.ok)return {success:false,message:`❌ ${tr.error}`};
+          attacker.stats.energy=Math.max(0,(attacker.stats.energy||0)-cost);SkillCatalog.setCooldown(attacker,entry);
+          try{require('./RegenManager').markCombatAction(attacker);}catch(e){}
+          return {success:true,damage:0,isCrit:false,message:(tr.lines||[]).join('\n')};
+        }
+      }catch(e){console.error('[Monster transformation]',e);return {success:false,message:'❌ Transformation failed safely; no form was applied.'};}
+    }
+    if (entry && _Saiyan.isSaiyan(attacker)) {
+      entry = _Saiyan.prepareSkillEntry(entry, attacker);
+      if (entry.saiyanEffect === 'transformForm') {
+        const tr=_Saiyan.cast(attacker,entry.formName||entry.name);
+        return tr.ok ? {success:true,damage:0,isCrit:false,message:`✨ *${attacker.name}* transforms into *${tr.form.name}*! Form multipliers affect combat stats only; upkeep applies each action.`} : {success:false,message:`❌ ${tr.error}`};
+      }
+    }
 
     // Catalog entry is authoritative (lore + effect + animation + costs);
     // SkillDescriptions is only the fallback for un-catalogued classes.
@@ -33,10 +57,12 @@ class ImprovedCombat {
       SkillCatalog.canonicalClassName(attacker) || 'Unknown', skill.name);
 
     // ── Energy cost ───────────────────────────────────────────
-    const energyCost = entry ? SkillCatalog.effectiveCost(entry, attacker)
+    const _genkiReady = !!(entry && entry.saiyanEffect === 'genkiBomb' && (attacker.saiyanGenkiReady || (attacker.saiyanCharging && Date.now() >= (Number(attacker.saiyanGenkiReadyAt) || 0))));
+    let energyCost = entry ? SkillCatalog.effectiveCost(entry, attacker)
       : (skillInfo.dragonCost || skillInfo.manaCost || skillInfo.holyCost ||
          skillInfo.hungerCost  || skillInfo.rageCost || skillInfo.focusCost ||
          skillInfo.energyCost  || skill.energyCost || 20);
+    if (_genkiReady) energyCost = 0;
 
     const costType = attacker.energyType || 'Energy';
 
@@ -48,7 +74,7 @@ class ImprovedCombat {
     }
 
     // ── Cooldown ──────────────────────────────────────────────
-    const cooldownResult = this.checkCooldown(attacker, skill.name);
+    const cooldownResult = _genkiReady ? { ready: true } : this.checkCooldown(attacker, skill.name);
     if (!cooldownResult.ready) {
       return { success: false, message: cooldownResult.message };
     }
@@ -56,7 +82,15 @@ class ImprovedCombat {
     { const _hg = require('./ClassSnippets').healGate(attacker, entry); if (!_hg.ok) return { success: false, message: _hg.error }; } // Push #103b: heal budget per fight
     // ── Deduct energy & set cooldown ──────────────────────────
     attacker.stats.energy = Math.max(0, (attacker.stats.energy || 0) - energyCost);
-    SkillCatalog.setCooldown(attacker, entry || skill);
+    let _saiyanCastState=null;
+    if (entry && _Saiyan.isSaiyan(attacker) && entry.saiyanEffect === 'genkiBomb' && !_genkiReady) {
+      _saiyanCastState=_Saiyan.noteSkillCast(attacker,entry);
+      try { require('./RegenManager').markCombatAction(attacker); } catch (e) {}
+      return { success:true, damage:0, isCrit:false, message:`🌌 *${attacker.name}* begins charging the Genki Bomb for one turn. You are immune to crowd control while charging. Energy: ${attacker.stats.energy}/${attacker.stats.maxEnergy || 100}.` };
+    }
+    if (!_genkiReady) SkillCatalog.setCooldown(attacker, entry || skill);
+    if (entry && _Saiyan.isSaiyan(attacker) && entry.saiyanEffect !== 'genkiBomb') _saiyanCastState=_Saiyan.noteSkillCast(attacker,entry);
+    else if (_genkiReady) { _saiyanCastState=_Saiyan.noteSkillCast(attacker,entry); SkillCatalog.setCooldown(attacker, entry || skill); }
     try { require('./RegenManager').markCombatAction(attacker); } catch (e) {}
     try { require('./ClassSnippets').noteHeal(attacker, entry); } catch (e) {}
 
@@ -71,6 +105,7 @@ class ImprovedCombat {
 
     // ── Parse effects from SkillDescriptions effect text ──────
     const parsedEffects = EffectParser.parseSkillEffects(skillInfo.effect);
+    if (_genkiReady) { parsedEffects.damage = true; parsedEffects.damageMultiplier = 6; }
 
     // ── Also apply structured effect from skill object directly ──
     // (PlayerManager skills have effect: { type, chance, duration })
@@ -130,7 +165,7 @@ class ImprovedCombat {
     const _atkBuffBoost = BuffManager ? BuffManager.getAtkBoost(attacker) : 0;
     let effectiveAtk = (attacker.stats.atk || 0) + (_artBonus.atk || 0) + _atkBuffBoost;
     // Push #74: quality-scaled class passives (+X% ATK / skill damage)
-    try { const _pm = require('./ClassPower').passiveMultipliers(attacker); effectiveAtk = Math.floor(effectiveAtk * (1 + ((_pm.atk || 0) + (_pm.skillDmg || 0)) / 100)); } catch (e) {}
+    try { const _pm = require('./ClassPower').passiveMultipliers(attacker); effectiveAtk = Math.floor(effectiveAtk * (1 + ((_pm.atk || 0) + (_pm.skillDmg || 0)) / 100) * ((_pm.formAtk) || 1)); } catch (e) {}
     try { effectiveAtk = Math.floor(effectiveAtk * require('./AuraSystem').AuraSystem.atkMult(attacker)); } catch (e) {} // Push #96f: aura title ATK%
 
     // Apply passive skills (Rampage, Blood Rage, etc.)
@@ -178,7 +213,7 @@ class ImprovedCombat {
     // within a few points of a base attack — that is why "skills do nothing"
     // and why the boss chamber looked like it ignored them.
     const skillLevel = skill.level || 1;
-    const skillLevelMult = (() => { try { return SkillCatalog.levelBonus({ level: skillLevel }).dmgMult; } catch (e) { return 1 + (skillLevel - 1) * 0.12; } })(); // Push #103f (BUG-101): same +12%/level as raids & PvP (was a lonely 8%)
+    const skillLevelMult = (() => { try { return SkillCatalog.levelBonus(entry || skill).dmgMult; } catch (e) { return 1 + (skillLevel - 1) * 0.12; } })(); // Push #103f (BUG-101): same +12%/level as raids & PvP (was a lonely 8%)
     const pctMult = (entry && entry.damagePct) ? (entry.damagePct / 100) : mult;
     const skillFlatDmg = (entry && entry.flatDamage) || skill.damage || 0;
     // Push #88: a BUFF skill (e.g. "+100% ATK") is not a wasted turn any more —
@@ -189,26 +224,31 @@ class ImprovedCombat {
       parsedEffects.damageMultiplier = entry.damagePct / 100;
     }
     let baseDamage = parsedEffects.damage
-      ? Math.floor((baseAtk * pctMult + skillFlatDmg) * skillLevelMult)
+      ? Math.floor((baseAtk * pctMult + skillFlatDmg) * skillLevelMult * Math.max(0.1,1+require('./UnifiedCombat').tempBuffPct(attacker,'damage')/100))
       : 0;
 
     // ── Crit ──────────────────────────────────────────────────
     const guaranteedCrit = parsedEffects.special.some(s => s.type === 'guaranteedCrit');
     let _auraCrit = 0; try { _auraCrit = require('./AuraSystem').AuraSystem.critPct(attacker); } catch (e) {} // Push #96f
-    const critChance = 0.15 + ((attacker.stats.critChance || 0) / 100) + ((_artBonus.critChance || 0) / 100) + _auraCrit / 100;
+    let _pmCrit={crit:0,critDamage:0};try{_pmCrit=require('./ClassPower').passiveMultipliers(attacker);}catch(e){}
+    const critChance = 0.15 + ((attacker.stats.critChance || 0) / 100) + ((_artBonus.critChance || 0) / 100) + _auraCrit / 100 + ((_pmCrit.crit || 0) / 100);
     let isCrit = guaranteedCrit || Math.random() < critChance;
     if (isCrit && baseDamage > 0) {
-      const critMult = 1.5 + ((attacker.stats.critDamage || 0) / 100);
+      let _tempCritDamage=0;try{_tempCritDamage=require('./UnifiedCombat').tempBuffPct(attacker,'critDamage');}catch(e){}
+      const critMult = 1.5 + ((attacker.stats.critDamage || 0) / 100) + ((_pmCrit.critDamage || 0) / 100) + (_tempCritDamage/100);
       baseDamage = Math.floor(baseDamage * critMult);
     }
 
     // ── Defense reduction (with armor penetration) ────────────
     const armorPen = parsedEffects.special.find(s => s.type === 'armorPenetration');
-    const penFactor = armorPen ? (1 - Math.min(armorPen.amount, 100) / 100) : 1;
+    let _pmArmor=0;try{_pmArmor=require('./ClassPower').passiveMultipliers(attacker).armorPen||0;}catch(e){}
+    const penAmount=Math.min(100,Math.max(Number(armorPen&&armorPen.amount)||0,Number(entry&&entry.armorPen)||0)+_pmArmor);
+    const penFactor=1-penAmount/100;
 
     // Apply active DEF debuffs on defender
     let _defArtBonus = ArtifactSystem?.getEquippedArtifactStats ? ArtifactSystem.getEquippedArtifactStats(defender) : { def: 0 };
     let effectiveDef = (defender.stats?.def || 0) + (_defArtBonus.def || 0);
+    try { const _dpm=require('./ClassPower').passiveMultipliers(defender); effectiveDef=Math.floor(effectiveDef*(1+(_dpm.def||0)/100)*(_dpm.formDef||1)); } catch(e) {}
     // Push #96 (PvP parity): the defender's DEF buffs/debuffs (monster shells, domain debuffs, Hunter's Mark…) count here too.
     try { effectiveDef = Math.max(0, Math.floor(effectiveDef * (1 + require('./UnifiedCombat').tempBuffPct(defender, 'def') / 100))); } catch (e) {}
     if (Array.isArray(defender.debuffs)) {
@@ -234,6 +274,7 @@ class ImprovedCombat {
     );
 
     let finalDamage = effectResult.damage;
+    if (entry && entry.saiyanEffect === 'prideFinisher' && defender && defender.stats && !defender.isBoss && !defender.boss) { const _mx=Number(defender.stats.maxHp)||100; if ((Number(defender.stats.hp)||0)/_mx < (Number(entry.executeBelowPct)||25)/100) finalDamage=Math.max(finalDamage,Number(defender.stats.hp)||0); }
     // Push #88b: exact %-HP drains / self-costs stated in the skill text.
     let _hpxLines = [];
     try { const _x = SkillCatalog.applyHpPercents(entry, attacker, defender); _hpxLines = _x.lines || []; } catch (e) {}
@@ -265,7 +306,7 @@ class ImprovedCombat {
             if (StatusEffectManager.applyEffect(defender, t, dur, attacker)) _hpxLines.push(`☠️ ${defender.name || 'Target'} is ${t.toUpperCase()} (${dur}t)`); else if (/resisted/.test(String(defender._lastStatusBlock || ''))) _hpxLines.push(`🔰 ${defender.name || 'Target'} ${defender._lastStatusBlock}`); // Push #103b MR
           }
         }
-        const notes = UCp.applyMoveBuffs({ name: entry.name, buffs: entry.buffs || [], debuffs: finalDamage > 0 ? (entry.debuffs || []) : [], selfDebuffs: entry.selfDebuffs || [] }, attacker, defender);
+        const notes = UCp.applyMoveBuffs({ name: entry.name, buffs: entry.buffs || [], debuffs: (finalDamage > 0 || String(entry.type || '').toLowerCase() === 'debuff') ? (entry.debuffs || []) : [], selfDebuffs: entry.selfDebuffs || [] }, attacker, defender);
         if (notes && notes.length) _hpxLines = _hpxLines.concat(notes);
         if (finalDamage > 0) {
           const pm = require('./ClassPower').passiveMultipliers(attacker);
@@ -275,7 +316,10 @@ class ImprovedCombat {
         }
       } catch (e) {}
     }
+    // Saiyan Never Yield: once/fight, prevent lethal damage and return at 35% HP.
+    if (finalDamage > 0) { try { const _ny=_Saiyan.tryNeverYield(defender,finalDamage); if(_ny){finalDamage=_ny.damage;_hpxLines.push(`🧬 NEVER YIELD — survived at ${_ny.hp} HP; ATK +50% for 2 turns`);} } catch(e){} }
     // Apply damage to defender
+    const _saiyanActualDamage=Math.min(finalDamage,Number(defender.stats?.hp)||0);
     if (finalDamage > 0) {
       defender.stats.hp = Math.max(0, defender.stats.hp - finalDamage);
       
@@ -288,6 +332,7 @@ class ImprovedCombat {
       }
     }
 
+    if (finalDamage > 0) { try { const _cost=_Saiyan.chargeUltraEgoHit(attacker,_saiyanActualDamage); if(_cost)_hpxLines.push(`🩸 Ultra Ego cost ${_cost} HP`); } catch(e){} }
     // ── Apply passive lifesteal (Immortal Formula etc.) ─────────
     if (finalDamage > 0 && Array.isArray(attacker.skills?.passive)) {
       for (const passive of attacker.skills.passive) {
@@ -302,6 +347,8 @@ class ImprovedCombat {
       }
     }
 
+    try { const _pe=require('./UnifiedCombat').applyPeriodicEffects(attacker,defender); if(_pe.lines.length)_hpxLines.push(..._pe.lines); } catch(e) {}
+
     // ── Build message ─────────────────────────────────────────
     let message = `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
     message += `✨ *${attacker.name}* used *${skill.name}*!\n`;
@@ -312,6 +359,7 @@ class ImprovedCombat {
       message += `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
     }
 
+    if (_genkiReady) message += `🌌 The charged Genki Bomb detonates!\n`;
     if (isCrit && finalDamage > 0) message += `💥 *CRITICAL HIT!*\n`;
 
     if (_monDodged) {

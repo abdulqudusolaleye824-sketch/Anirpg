@@ -38,16 +38,16 @@ const CONSUMABLES = [
   {id:6,name:'Luck Potion',emoji:'🍀',desc:'+25% catch rate & casino odds',cost:3800,key:'luckPotion'},
   // Push #87: XP Booster (#7) and Nexus Multiplier (#8) SCRAPPED — no more 2x EXP / 2x Nexus potions.
   {id:9,name:'Shield Scroll',emoji:'🛡️',desc:'Absorbs one hit in next fight',cost:7600,key:'shieldScroll'},
-  {id:10,name:'Elixir of Might',emoji:'💪',desc:'+20 ATK for next 5 battles',cost:22800,key:'mightElixir'},
+  {id:10,name:'Elixir of Might',emoji:'💪',desc:'+5 ATK for next 5 battles',cost:22800,key:'mightElixir'},
 ];
 
 const CRYSTAL_ITEMS = [
-  {id:1,name:'Power Ring',emoji:'💍',desc:'+10 ATK permanently',cost:950,stat:'atk',amount:10},
-  {id:2,name:'Guardian Amulet',emoji:'📿',desc:'+10 DEF permanently',cost:950,stat:'def',amount:10},
-  {id:3,name:'Vitality Orb',emoji:'❤️',desc:'+38 Max HP permanently',cost:1140,stat:'hp',amount:38},
-  {id:4,name:'Energy Core',emoji:'⚡',desc:'+19 Max Energy permanently',cost:1140,stat:'en',amount:19},
-  {id:5,name:'Swift Boots',emoji:'👟',desc:'+15 SPD permanently',cost:1330,stat:'spd',amount:15},
-  {id:6,name:'Crit Gem',emoji:'💎',desc:'+6% Crit permanently',cost:1520,stat:'crit',amount:6},
+  {id:1,name:'Power Ring',emoji:'💍',desc:'+3 ATK permanently',cost:950,stat:'atk',amount:3},
+  {id:2,name:'Guardian Amulet',emoji:'📿',desc:'+3 DEF permanently',cost:950,stat:'def',amount:3},
+  {id:3,name:'Vitality Orb',emoji:'❤️',desc:'+20 Max HP permanently',cost:1140,stat:'hp',amount:20},
+  {id:4,name:'Energy Core',emoji:'⚡',desc:'+10 Max Energy permanently',cost:1140,stat:'en',amount:10},
+  {id:5,name:'Swift Boots',emoji:'👟',desc:'+5 SPD permanently',cost:1330,stat:'spd',amount:5},
+  {id:6,name:'Crit Gem',emoji:'💎',desc:'+2% Crit permanently',cost:1520,stat:'crit',amount:2},
   {id:7,name:'Summon Ticket',emoji:'🎟️',desc:'1 summon pull',cost:228,stat:'ticket',amount:1,hidden:true}, // Push #103i: prices ×1.9, weapon bonuses on the rank ladder · Push #88p: gacha parked — not sold
   {id:8,name:'Mana Stone x50',emoji:'🔮',desc:'Buy 50 Mana Stones with Nexus',cost:0,stat:'mcx50',amount:50,goldCost:76000},
 ];
@@ -367,7 +367,7 @@ ${FRAME}`
         else if(item.key==='xpBooster'){for(let i=0;i<amount;i++)player.inventory.items.push({name:'XP Booster',type:'Consumable',isXpBooster:true,charges:3});}
         else if(item.key==='goldMult'){for(let i=0;i<amount;i++)player.inventory.items.push({name:'Nexus Multiplier',type:'Consumable',isNexusMult:true,charges:3});}
         else if(item.key==='shieldScroll'){for(let i=0;i<amount;i++)player.inventory.items.push({name:'Shield Scroll',type:'Consumable',isShieldScroll:true});}
-        else if(item.key==='mightElixir'){for(let i=0;i<amount;i++)player.inventory.items.push({name:'Elixir of Might',type:'Consumable',isMightElixir:true,charges:5,atkBonus:20});}
+        else if(item.key==='mightElixir'){for(let i=0;i<amount;i++)player.inventory.items.push({name:'Elixir of Might',type:'Consumable',isMightElixir:true,charges:5,atkBonus:5});}
         try { require('../../rpg/utils/QuestDispatcher').trackAndNotify(player, 'shop', 1, sock, sender, chatId); } catch(e){}
         saveDatabase();
         const n=item.key==='energyPotions'?`${player.energyType||'Energy'} Potion`:item.name;
@@ -403,12 +403,14 @@ ${FRAME}`
         if(!val.valid) return sock.sendMessage(chatId,{text:val.message},{quoted:msg});
         player.manaCrystals-=item.cost;
         try { require('../../rpg/utils/TransactionLog').logTransaction(player, { type: 'shop_buy', amount: item.cost, currency: '💎', note: `${item.name}` }); } catch (e) {};
-        if(item.stat==='atk') player.stats.atk=(player.stats.atk||10)+item.amount;
-        else if(item.stat==='def') player.stats.def=(player.stats.def||5)+item.amount;
-        else if(item.stat==='hp'){player.stats.maxHp=(player.stats.maxHp||100)+item.amount;player.stats.hp=Math.min(player.stats.hp+item.amount, require('../../rpg/utils/GearSystem').effectiveMaxHp(player));}
-        else if(item.stat==='en') player.stats.maxEnergy=(player.stats.maxEnergy||100)+item.amount;
-        else if(item.stat==='spd') player.stats.speed=(player.stats.speed||10)+item.amount;
-        else if(item.stat==='crit') player.stats.crit=(player.stats.crit||0)+item.amount;
+        if(!player.baseStats) { try { require('../../rpg/utils/StatAllocationSystem').applyAllocationsToStats(player); } catch(e) {} }
+        const _shopBase = { atk:'atk', def:'def', hp:'hp', en:'maxEnergy', spd:'speed', crit:'critChance' }[item.stat];
+        if (_shopBase) {
+          player.baseStats = player.baseStats || {};
+          player.baseStats[_shopBase] = (Number(player.baseStats[_shopBase]) || 0) + Number(item.amount || 0);
+          try { require('../../rpg/utils/StatAllocationSystem').applyAllocationsToStats(player); } catch(e) { player.stats[_shopBase] = (player.stats[_shopBase] || 0) + Number(item.amount || 0); }
+          if (item.stat === 'hp') player.stats.hp = Math.min(require('../../rpg/utils/GearSystem').effectiveMaxHp(player), (Number(player.stats.hp) || 0) + Number(item.amount || 0));
+        }
         if(!player.artifacts?.inventory){player.artifacts={inventory:[],equipped:{weapon:null,armor:null,ring:null,tome:null},enhanced:{}};}
         player.artifacts.inventory.push(item.name);
         try { require('../../rpg/utils/QuestDispatcher').trackAndNotify(player, 'shop', 1, sock, sender, chatId); } catch(e){}
@@ -427,7 +429,7 @@ ${FRAME}`
         let received='';
         if(bundle.id===1){require('../../rpg/utils/PotionTiers').add(player,'lower',5);player.inventory.reviveTokens=(player.inventory.reviveTokens||0)+1;received='🩹 5 HP Potions\n🎫 1 Revive Token';}
         else if(bundle.id===2){require('../../rpg/utils/PotionTiers').add(player,'lower',10);player.inventory.reviveTokens=(player.inventory.reviveTokens||0)+5;for(let i=0;i<2;i++)player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});received='🩹 10 HP Potions\n🎫 5 Revive Tokens\n🍀 2 Luck Potions';}
-        else if(bundle.id===3){player.inventory.items.push({name:'Elixir of Might',type:'Consumable',isMightElixir:true,charges:5,atkBonus:20});player.inventory.items.push({name:'Shield Scroll',type:'Consumable',isShieldScroll:true});player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});received='💪 Elixir of Might\n🛡️ Shield Scroll\n🍀 2 Luck Potions';}
+        else if(bundle.id===3){player.inventory.items.push({name:'Elixir of Might',type:'Consumable',isMightElixir:true,charges:5,atkBonus:5});player.inventory.items.push({name:'Shield Scroll',type:'Consumable',isShieldScroll:true});player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});received='💪 Elixir of Might\n🛡️ Shield Scroll\n🍀 2 Luck Potions';}
         else if(bundle.id===4){player.manaCrystals=(player.manaCrystals||0)+250;received='💎 250 Mana Stones';}
         else if(bundle.id===5){require('../../rpg/utils/PotionTiers').add(player,'lower',20);player.inventory.reviveTokens=(player.inventory.reviveTokens||0)+10;for(let i=0;i<5;i++)player.inventory.items.push({name:'Luck Potion',type:'Consumable',isLuckPotion:true});player.manaCrystals=(player.manaCrystals||0)+500;received='🩹 20 HP Potions\n🎫 10 Revive Tokens\n🍀 5 Luck Potions\n💎 500 Mana Stones';}
         try { require('../../rpg/utils/QuestDispatcher').trackAndNotify(player, 'shop', 1, sock, sender, chatId); } catch(e){}

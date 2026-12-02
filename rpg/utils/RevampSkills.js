@@ -24,7 +24,9 @@ const RANK_FLOOR = { B: 280, A: 340, S: 420 };
 const CORE_FLOOR = 130;
 
 function specFor(className) {
-  if (!SPEC || !className) return null;
+  if (!className) return null;
+  if (className === 'Saiyan Warrior') { try { return require('../data/SaiyanSkillSpec'); } catch (e) {} }
+  if (!SPEC) return null;
   return SPEC[className] || SPEC[ALIAS[className]] || null;
 }
 function hasRevamp(className) { return !!specFor(className); }
@@ -126,9 +128,10 @@ function toRaw(className, sk, index) {
     name: sk.name, type: catType, emoji: sk.emoji,
     effect: lines.join('\n'), displayEffect,
     description: _lore ? `${sk.emoji || '✦'} _${_lore.lore}_\n📝 ${sk.text}` : `${sk.emoji || '✦'} ${sk.text}`,
-    animation: _lore ? _lore.cast : undefined, loreTag: _lore ? _lore.tag : null,
-    energyCost: costFor(index, sk.rank, type, sk.name), cooldown: cooldownFor(index, sk.rank, type),
+    animation: sk.animation || (_lore ? _lore.cast : undefined), loreTag: _lore ? _lore.tag : null,
+    energyCost: sk.energyCost != null ? Math.max(0, Number(sk.energyCost) || 0) : costFor(index, sk.rank, type, sk.name), cooldown: cooldownFor(index, sk.rank, type),
     rankReq: sk.rank || null, scaleStat: dm.stat || 'atk', specText: sk.text, revamp: true, _spec: sk,
+    levelScaling: sk.levelScaling || null, saiyanEffect: sk.saiyanEffect || null, hits: sk.hits || null, damagePct: sk.damagePct, formName: sk.formName || null, requiredLevel: sk.requiredLevel || null,
   };
 }
 
@@ -274,6 +277,12 @@ function applyMechanics(entry, sk) {
   for (const d of m.debuffs) if (!entry.debuffs.some(x => x && x.stat === d.stat)) entry.debuffs.push(d);
   for (const s of m.statuses) if (!entry.statuses.some(x => x && x.type === s.type)) entry.statuses.push(s);
   if (m.party) entry.party = true;
+  // Structured Saiyan contracts supersede prose inference where the guide
+  // specifies exact chance/duration/targeting or conditional behavior.
+  if (Array.isArray(sk.statuses)) entry.statuses = sk.statuses.map(x => ({ ...x }));
+  if (Array.isArray(sk.buffs)) entry.buffs = sk.buffs.map(x => ({ ...x }));
+  if (Array.isArray(sk.debuffs)) entry.debuffs = sk.debuffs.map(x => ({ ...x }));
+  for (const k of ['immuneTurns','counterPct','dynamicHpAtk','cleanse','selfHpCostPct','duration','selfDamageTakenPct','areaTarget','chargeTurns','chargeCCImmune','executeBelowPct','nonBossOnly']) if (sk[k] != null) entry[k] = sk[k];
   if (m.healingPct) entry.healingPct = Math.min(100, m.healingPct); // explicit "heals N% max HP" wins over the parser's nearest-% guess
   if (m.noShield) { entry.shieldPct = 0; entry.shieldTurns = 0; }
   if (m.energyPct && !entry.energyPct) entry.energyPct = Math.min(100, m.energyPct);

@@ -73,6 +73,20 @@ class StatusEffectManager {
     if (_c && _c !== entity) {
       try { const MR = require('./MagicResist'); const r = MR.check(entity, _c); if (r.resisted) { entity._lastStatusBlock = `resisted (MR ${r.mr} vs MP ${r.mp})`; return false; } _mrOverride = r.overrides && r.mr > 0; } catch (e) {}
     }
+    // Saiyan form immunities and Warrior's Hunger crowd-control resistance.
+    try {
+      const SS = require('./SaiyanSystem');
+      if (SS.isSaiyan(entity)) {
+        const flags = SS.formFlags(entity);
+        if (key === 'burn' && flags.burnImmune) { entity._lastStatusBlock = 'Saiyan form — immune to burn'; return false; }
+        const cc = new Set(['stun','freeze','fear','paralyze','silence','blind','trueslow','slow','charm','confuse']);
+        if (cc.has(key)) {
+          if (flags.ccImmune) { entity._lastStatusBlock = 'Saiyan surge — crowd-control immune'; return false; }
+          const resist = require('./ClassPower').passiveMultipliers(entity).statusResist || 0;
+          if (resist >= 100 || (resist > 0 && Math.random() * 100 < resist)) { entity._lastStatusBlock = `Saiyan crowd-control resistance (${resist}%)`; return false; }
+        }
+      }
+    } catch (e) {}
     const { resisted } = checkEffectResistance(className, key);
     if (resisted && !_mrOverride) return false;
     // Push #103b: class snippet immunities (Warrior rank ladder · Druid nature · Paladin holy) — MR override still breaks through.
@@ -133,7 +147,14 @@ class StatusEffectManager {
       const _ename = effect.name || _def.name || effect.type;
       const _eemoji = effect.emoji || _def.emoji || '✨';
       if (_pct > 0 && entity.stats) {
-        const dmg = Math.floor((entity.stats.maxHp || 100) * _pct);
+        let dmg = Math.floor((entity.stats.maxHp || 100) * _pct);
+        // Crimson Bloodline Supremacy: Bleed from her domain deals +35%, and her
+        // mark amplifies it. (UnifiedCombat already does this; this legacy tick
+        // path is used by bosses/instances and must match.)
+        if (String(effect.type || '').toLowerCase() === 'bleed' && effect.crimsonDomain) {
+          dmg = Math.floor(dmg * 1.35);
+          try { const _mk = require('./CrimsonEmpressSystem').markAmp(entity); if (_mk > 0) dmg = Math.floor(dmg * (1 + _mk / 100)); } catch (e) {}
+        }
         entity.stats.hp = Math.max(0, (entity.stats.hp || 0) - dmg);
         totalDamage += dmg;
         messages.push(_eemoji + ' ' + entity.name + ' suffers ' + dmg + ' ' + _ename + ' damage!');
@@ -183,9 +204,16 @@ class StatusEffectManager {
       if (spdR > 0) speedMod    -= spdR;
       if (accR > 0) accuracyMod -= accR;
     }
+    if(String(entity.classBase||entity.class||'').toLowerCase()==='crimson empress'){
+      const lv=Number(entity.level)||1,hp=Number(entity.stats?.hp)||0,mx=Number(entity.stats?.maxHp)||100,pct=mx?100*hp/mx:100;
+      let resist=0;
+      if(lv>=80)resist=pct<50?0.60:0.40;        // Empress Pursuit: Slows are 40% less effective, SPD stays ≥60%
+      else if(lv>=20&&pct<50)resist=0.60;       // Imperial Tenacity: 60% Slow resistance below 50% HP
+      if(resist>0)speedMod=1-Math.min(lv>=80?0.40:0.40,Math.max(0,1-speedMod)*(1-resist));
+    }
     return {
       atkMod: Math.max(0.1, atkMod), defMod: Math.max(0.1, defMod),
-      speedMod: Math.max(0.1, speedMod), accuracyMod: Math.max(0.1, accuracyMod)
+      speedMod: Math.max(0.6, speedMod), accuracyMod: Math.max(0.1, accuracyMod)
     };
   }
 

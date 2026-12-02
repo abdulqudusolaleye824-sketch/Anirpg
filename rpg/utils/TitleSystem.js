@@ -358,7 +358,7 @@ function checkAndAwardTitles(player) {
 }
 
 // ── Get the stat boost for the equipped title ────────────────
-// 10-26 (owner): title boosts ride the awakening-rank ladder (same multiplier as HP/ATK/DEF/Magic — E×1 … S×42.9, SS×64.3)
+// 10-26 (owner): title boosts ride the canonical awakening-rank ladder (same multiplier as HP/ATK/DEF/Magic — E×1 … B×2.7, S×5.5, SS×7.5).
 // so a +35 ATK title is still worth something to a hunter with 12,000 ATK. %-type boosts (crit, critChance, speed …) stay flat.
 const LADDER_KEYS = new Set(['atk', 'def', 'maxHp', 'hp', 'magicPower']);
 const TITLE_BOOST_MULT = 2;

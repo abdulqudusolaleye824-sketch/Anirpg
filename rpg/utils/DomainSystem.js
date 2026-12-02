@@ -68,6 +68,7 @@ const CLASS_KITS = {
   Summoner:     { ally: { atk: 25, def: 15 }, enemy: { speed: -15 }, statuses: [{ type: 'bleed', chance: 80, duration: 3 }, { type: 'fear', chance: 70, duration: 2 }], burst: 200 },
   Devourer:     { ally: { lifesteal: 30, atk: 30 }, enemy: { def: -15, atk: -10 }, statuses: [{ type: 'weaken', chance: 100, duration: 3 }, { type: 'bleed', chance: 100, duration: 3 }], burst: 250 },
   Senku:        { ally: { crit: 20, armorPen: 25, atk: 20 }, enemy: { def: -25, dodge: -15 }, statuses: [{ type: 'paralyze', chance: 60, duration: 1 }, { type: 'poison', chance: 100, duration: 3 }], burst: 220 },
+  'Crimson Empress': { ally: { atk: 40, def: 30, speed: 15, critDamage: 25, lifesteal: 25, damageTaken: -45 }, enemy: { atk: -20, def: -20, speed: -15, healingReceived: -25 }, statuses: [{ type: 'bleed', chance: 100, duration: 3 }, { type: 'burn', chance: 100, duration: 3 }], burst: 0 },
   Monster:      { ally: { atk: 40, def: 20 }, enemy: { atk: -15 }, statuses: [{ type: 'fear', chance: 100, duration: 3 }, { type: 'bleed', chance: 100, duration: 3 }], burst: 260 },
 };
 const GENERIC_KIT = { ally: { atk: 20, def: 10 }, enemy: { atk: -10 }, statuses: [{ type: 'weaken', chance: 100, duration: 2 }], burst: 150 };
@@ -104,11 +105,13 @@ const CLASS_DOMAINS = {
   Druid:        ['Thorn Barrage', 'Bark of the Elder', 'Stampede Grove', 'Rootdrink', 'Predator\'s Pounce', 'Spore Dread', 'Sanctuary Glade', 'Still Pond Mirror', 'Wildfire Heart', 'Worldtree Court'],
   Monster:      ['Feral Rampage', 'Chitin Fortress', 'Predator Sprint', 'Devouring Ground', 'Apex Kill Zone', 'Primal Terror', 'Den of the Beast', 'Hide Reflection', 'Rampage Overload', 'Monarch of Beasts'],
 };
+CLASS_DOMAINS['Crimson Empress'] = Array(10).fill('Crimson Territory');
+
 const GENERIC = ['Awakened Will', 'Iron Resolve', 'Quick Instinct', 'Hungry Spirit', 'Sharpened Focus', 'Cold Presence', 'Quiet Ground', 'Stubborn Mirror', 'Reckless Heart', 'Hunter\'s Authority'];
 
-const STAT_LABEL = { atk: 'ATK', def: 'DEF', speed: 'SPD', crit: 'Crit', dodge: 'Dodge', damageTaken: 'Damage taken', lifesteal: 'Lifesteal', armorPen: 'Armor pierce', reflect: 'Reflect', regen: 'HP regen/turn' };
+const STAT_LABEL = { atk: 'ATK', def: 'DEF', speed: 'SPD', crit: 'Crit', critDamage: 'Crit DMG', dodge: 'Dodge', damageTaken: 'Damage taken', healingReceived: 'Healing received', lifesteal: 'Lifesteal', armorPen: 'Armor pierce', reflect: 'Reflect', regen: 'HP regen/turn' };
 
-function _cls(player) { try { return require('./ClassPower').baseClassName(player) || null; } catch (e) { return (player && player.class) || null; } }
+function _cls(player) { try { const CS=require('./ClassSystem'); const raw=require('./ClassPower').baseClassName(player)||player?.class; return (CS.resolveClassName&&CS.resolveClassName(raw))||raw||null; } catch (e) { return (player && player.class) || null; } }
 function _quality(player) { try { return require('./ClassPower').quality(player); } catch (e) { return 100; } }
 function _isPro(p) { try { return require('./UI').isPro(p); } catch (e) { return false; } }
 function _max(p) { try { return require('./GearSystem').effectiveMaxHp(p) || p.stats.maxHp || 100; } catch (e) { return (p && p.stats && p.stats.maxHp) || 100; } }
@@ -118,7 +121,27 @@ function effectFor(cls, idx) {
   const i = Math.max(0, Math.min(9, idx | 0));
   return { idx: i, name: names[i], arch: ARCHETYPES[i] };
 }
-function scale(lv) { return 1 + (Math.max(1, Math.min(MAX_LEVEL, lv)) - 1) * 0.02; }
+// Domain magnitude growth per level. Every class shares +2%/level EXCEPT Crimson
+// Empress, whose kit is deliberately kit-only (it never receives the archetype
+// ally block that other classes merge in), so at the same Domain level it used to
+// read LOWER than the class the hunter came from (ATK +58.4% at Lv.24 vs a
+// Berserker's 73–124% depending on the rolled archetype). Her Level-1 values are
+// fixed by the class guide, so the only thing that may move is the growth.
+// Crimson uses a catch-up curve rather than a flat faster rate: +5.46%/level up
+// to Domain Lv.24 (ATK +40% → +90.2%, inside the Berserker archetype range and
+// above its weakest roll), then the standard +2%/level so endgame domains do
+// not balloon.
+const CATCHUP_GROWTH = 0.0546, CATCHUP_LEVELS = 23;
+function scale(lv, cls) {
+  const L = Math.max(1, Math.min(MAX_LEVEL, lv)) - 1;
+  let canonical=cls; try { canonical=require('./ClassSystem').resolveClassName(cls)||cls; } catch(e) {}
+  if (canonical === 'Crimson Empress') {
+    const early = Math.min(L, CATCHUP_LEVELS) * CATCHUP_GROWTH;
+    const late = Math.max(0, L - CATCHUP_LEVELS) * 0.02;
+    return 1 + early + late;
+  }
+  return 1 + L * 0.02;
+}
 // Push #96h-p: +1 turn every 2 domain levels (Lv.1 → 2 turns, Lv.10 → 6, Lv.20 → 11, Lv.100 → 51) and
 // −5% energy cost every 2 levels (floor 30% of base).
 function turnsFor(lv) { return 2 + Math.floor((Math.max(1, Math.min(MAX_LEVEL, lv)) - 1) / 2); }
@@ -135,7 +158,7 @@ function has(player) { return !!(player && player.domain && player.domain.unlock
 function syncClass(player) {
   try {
     const d = player && player.domain; if (!d || !d.unlocked) return null;
-    const cls = _cls(player) || 'Hunter'; if (!d.class || cls === d.class) return null;
+    const cls = _cls(player) || 'Hunter'; const prior=(()=>{try{return require('./ClassSystem').resolveClassName(d.class)||d.class;}catch(e){return d.class;}})(); if (!d.class || cls === prior) { if (d.class && cls===prior) d.class=cls; return null; }
     const r = reconDomain(player); if (r) { d._reconNotice = r.awakening; } return r;
   } catch (e) { return null; }
 }
@@ -211,17 +234,57 @@ function reconDomain(player) {
 function scaledEffect(player) {
   const d = player.domain; if (!d) return null;
   syncClass(player);
-  const cls = d.class || _cls(player); const eff = effectFor(cls, d.idx); const k = scale(d.level || 1); const kit = kitFor(cls);
+  const cls = d.class || _cls(player); const eff = effectFor(cls, d.idx); const k = scale(d.level || 1, cls); const kit = kitFor(cls);
   const merge = (a, b) => { const o = { ...a }; for (const [s, v] of Object.entries(b || {})) o[s] = (o[s] || 0) + v; return o; };
   const sc = (o) => Object.fromEntries(Object.entries(o).map(([s, v]) => [s, Math.round(v * k * 10) / 10]));
-  const statuses = (kit.statuses || []).map(st => ({ ...st, chance: Math.min(100, Math.round(st.chance * (1 + (k - 1) * 0.5))), duration: st.duration + Math.floor((d.level || 1) / 25) }));
-  return { ...eff, ally: sc(merge(eff.arch.ally, kit.ally)), enemy: sc(merge(eff.arch.enemy, kit.enemy)), statuses, burst: Math.round((kit.burst || 150) * k), turns: turnsFor(d.level || 1), level: d.level || 1, shown: d.name || eff.name };
+  const statuses = (kit.statuses || []).map(st => ({ ...st, chance: Math.min(100, Math.round(st.chance * (1 + (k - 1) * 0.5))), duration: cls==='Crimson Empress'?st.duration:st.duration + Math.floor((d.level || 1) / 25) }));
+  const crimson = cls === 'Crimson Empress';
+  const ally = crimson ? sc(kit.ally || {}) : sc(merge(eff.arch.ally, kit.ally));
+  const enemy = crimson ? sc(kit.enemy || {}) : sc(merge(eff.arch.enemy, kit.enemy));
+  // Percentages are CLAMPED: without this a high-level domain pushed damage
+  // reduction past -100% (healing the target) and enemy ATK below zero.
+  if (ally.damageTaken != null) ally.damageTaken = Math.max(-80, ally.damageTaken);
+  if (ally.regen != null) ally.regen = Math.min(50, ally.regen);
+  for (const st of ['atk', 'def', 'speed']) if (enemy[st] != null) enemy[st] = Math.max(-80, enemy[st]);
+  if (enemy.healingReceived != null) enemy.healingReceived = Math.max(-90, enemy.healingReceived);
+  return { ...eff, ally, enemy, statuses, burst: crimson ? 0 : Math.round((kit.burst || 150) * k), turns: turnsFor(d.level || 1), level: d.level || 1, shown: d.name || eff.name };
 }
 function describe(player) {
   const e = scaledEffect(player); if (!e) return [];
   const fmt = (o, who) => Object.entries(o).filter(([, v]) => v).map(([s, v]) => `• ${who} ${STAT_LABEL[s] || s} ${v > 0 ? '+' : ''}${v}%`);
   const st = (e.statuses || []).map(x => `• Enemies: ${x.chance}% ${STATUS_LABEL[x.type] || x.type.toUpperCase()} (${x.duration}t)`);
-  return [...fmt(e.ally, 'Allies'), ...fmt(e.enemy, 'Enemies'), ...st, `• Opening burst: ${e.burst}% ATK to every enemy`, `• Caster regenerates ${CASTER_REGEN_PCT}% max HP every turn`, `• Your moves cannot miss while your domain stands`];
+  const crimson = (player && player.domain && player.domain.class) === 'Crimson Empress';
+  if (crimson) {
+    // Live display mirrors the written Blood Throne guide, line for line.
+    const lv = e.level;
+    const lv1 = (stat) => Math.round((kitFor('Crimson Empress').ally || {})[stat] || 0);
+    const pct = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}%`;
+    return [
+      `🩸 *BLOOD THRONE* — Domain Lv.${lv}`,
+      ``,
+      `👑 *EMPRESS ENHANCEMENTS*`,
+      `• ATK ${pct(e.ally.atk || 0)} (Lv.1: ${pct(lv1('atk'))}) — every Empress hit starts from a stronger attack stat`,
+      `• DEF ${pct(e.ally.def || 0)} (Lv.1: ${pct(lv1('def'))}) — reduces the force of incoming strikes`,
+      `• SPD ${pct(e.ally.speed || 0)} (Lv.1: ${pct(lv1('speed'))}) — improves turn order and movement`,
+      `• Crit DMG ${pct(e.ally.critDamage || 0)} (Lv.1: ${pct(lv1('critDamage'))}) — critical hits deal more damage`,
+      `• Lifesteal ${pct(e.ally.lifesteal || 0)} (Lv.1: ${pct(lv1('lifesteal'))}) — returns a share of damage as HP`,
+      `• Damage Reduction ${Math.abs(Math.round((e.ally.damageTaken || 0) * 10) / 10)}% (Lv.1: ${Math.abs(lv1('damageTaken'))}%) — trims damage from every incoming hit`,
+      ``,
+      `🩸 *ENEMY SUPPRESSION*`,
+      `• ATK ${pct(e.enemy.atk || 0)} — weaker enemy attacks · DEF ${pct(e.enemy.def || 0)} — easier to wound · SPD ${pct(e.enemy.speed || 0)} — slower turns · Healing received ${pct(e.enemy.healingReceived || 0)} — less HP restored by heals`,
+      `• *Bleed* — 100% domain affliction; drains 4% target max HP per turn for 3 turns`,
+      `• *Burn* — 100% domain affliction; drains 4% target max HP per turn for 3 turns`,
+      ``,
+      `🩸 *UNIQUE MECHANICS*`,
+      `• *Blood Extraction* — each landed hit returns 5% of its damage as Blood, feeding the Empress’s resource pool instead of ordinary energy`,
+      `• *Crimson Execution* — every kill inside the domain heals 15% max HP and permanently adds +2% ATK for this domain (cap +30% after 15 kills; both effects reset when it ends)`,
+      `• *Bloodline Supremacy* — the Empress’s Bleeds tick for 35% more damage; anyone carrying her domain Bleed receives 25% less healing`,
+      `• *Eternal Blood Reservoir* — raises the Blood capacity to 150% of its normal maximum while the domain is active; excess Blood is clipped when it closes`,
+      `• *Crimson Affliction* — each attack attempts to apply both Bleed and Burn; each deals 4% of target max HP per turn for 3 turns, and an already-active copy is not refreshed`,
+      `• *Sovereign Recovery* — the caster regenerates ${CASTER_REGEN_PCT}% max HP at each domain turn and her attacks cannot miss while it remains active`,
+    ];
+  }
+  return [...fmt(e.ally, 'Allies'), ...fmt(e.enemy, 'Enemies'), ...st, ...(e.burst ? [`• Opening burst: ${e.burst}% ATK to every enemy`] : []), `• Caster regenerates ${CASTER_REGEN_PCT}% max HP every turn`, `• Your moves cannot miss while your domain stands`];
 }
 const DOMAIN_LEVEL_POWER = 10;
 function powerBreakdown(player) {
@@ -229,7 +292,7 @@ function powerBreakdown(player) {
   const level = Math.max(1, Number(d.level) || 1) * DOMAIN_LEVEL_POWER;
   const hunterLevel = Math.floor((Number(player?.level) || 1) / 2);
   const quality = Math.floor(_quality(player) / 4);
-  const magicPower = Math.floor(Math.log10(1 + Math.max(0, Number(player?.stats?.magicPower) || 0)) * 20);
+  let _mp=Number(player?.stats?.magicPower)||0;try{_mp=require('./GearSystem').effectiveMagicPower(player);}catch(e){}try{_mp=Math.floor(_mp*(1+require('./UnifiedCombat').tempBuffPct(player,'magicPower')/100));}catch(e){}const magicPower = Math.floor(Math.log10(1 + Math.max(0, _mp)) * 20);
   let transformation = 0;
   try { const T = require('./Transformation'); if (T.isActive && T.isActive(player)) transformation = 25; } catch (e) {}
   return { level, hunterLevel, quality, magicPower, transformation, total: Math.max(1, level + hunterLevel + quality + magicPower + transformation) };
@@ -259,7 +322,9 @@ function upgrade(player, want = 1) {
 // store `domain` on it. Returns the container itself.
 function arenaOf(x) { return x && typeof x === 'object' ? x : null; }
 const DOMAIN_TTL_MS = 20 * 60e3; // Push #96h-r: a domain nobody ticks (battle ended / left) cannot haunt the next fight
-function active(arena) { const d = arena && arena.domain; if (!d || !(d.turnsLeft > 0)) return null; if (d.expiresAt && Date.now() > d.expiresAt) { arena.domain = null; return null; } return d; }
+const _domainOwnerRefs=new WeakMap(), _domainEntityRefs=new WeakMap();
+function cleanupDomain(arena,d){if(!d)return;const owner=_domainOwnerRefs.get(d);if(d.className==='Crimson Empress'&&owner)try{require('./CrimsonEmpressSystem').endDomain(owner);}catch(e){}for(const entity of(_domainEntityRefs.get(d)||[]))_clearTag(entity,'domain');if(arena&&arena.domain===d)arena.domain=null;}
+function active(arena) { const d = arena && arena.domain; if (!d) return null; if (!(d.turnsLeft>0)||(d.expiresAt && Date.now()>d.expiresAt)) { cleanupDomain(arena,d); return null; } return d; }
 
 // ── Push #96g: the owner of an ACTIVE domain is immune to NEW status effects
 // cast inside it (effects already on them keep ticking). Registry: owner key → arena.
@@ -304,7 +369,9 @@ function _clearTag(entity, tag) {
 }
 function shatter(arena, allies = [], enemies = []) {
   const d = active(arena); if (!d) return null;
-  for (const e of [...allies, ...enemies]) _clearTag(e, 'domain');
+  const refs=_domainEntityRefs.get(d)||[]; const entities=[...new Set([...allies,...enemies,...refs])];
+  if (d.className === 'Crimson Empress') { const owner=_domainOwnerRefs.get(d)||entities.find(e=>_ownerKeys(e).some(k=>(d.ownerKeys||[]).includes(k)||String(k)===String(d.ownerId))); if(owner) try { require('./CrimsonEmpressSystem').endDomain(owner); } catch(e) {} }
+  for (const e of entities) _clearTag(e, 'domain');
   arena.domain = null;
   return d;
 }
@@ -334,7 +401,7 @@ function tick(arena, opts) {
     if (ownerAlive) {
       if (!isOwner) return null;
       d.turnsLeft -= 1;
-      if (d.turnsLeft <= 0) { arena.domain = null; return `🌫️ *${d.name}* fades — the field returns to normal.`; }
+      if (d.turnsLeft <= 0) { cleanupDomain(arena,d); return `🌫️ *${d.name}* fades — the field returns to normal.`; }
       return `🌌 *${d.name}* — ${d.turnsLeft} turn${d.turnsLeft === 1 ? '' : 's'} left`;
     }
   }
@@ -347,7 +414,7 @@ function tick(arena, opts) {
     d._acted = repeat ? [key] : [];              // new round starts (with this actor if they opened it)
   }
   d.turnsLeft -= 1;
-  if (d.turnsLeft <= 0) { arena.domain = null; return `🌫️ *${d.name}* fades — the field returns to normal.`; }
+  if (d.turnsLeft <= 0) { cleanupDomain(arena,d); return `🌫️ *${d.name}* fades — the field returns to normal.`; }
   return null;
 }
 
@@ -391,6 +458,7 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
   // Push #96h-q: every domain regenerates its CASTER 10% max HP per turn while it stands.
   try { if (!player.tempBuffs) player.tempBuffs = {}; const cr = player.tempBuffs.regen; const want = Math.max(CASTER_REGEN_PCT, (cr && cr.pct) || 0); player.tempBuffs.regen = { pct: want, duration: e.turns + 1, source: src }; } catch (e4) {}
   // Push #96h-o: class statuses + opening burst on every enemy.
+  const cls = (player.domain && player.domain.class) || _cls(player); // status affliction rules keyed by the caster's class
   const _fxLines = [];
   try {
     const atk = Number(player.stats.atk || 10); let _gb = 0; try { _gb = require('./GearSystem').getEquippedBonuses(player).atk || 0; } catch (e2) {}
@@ -399,7 +467,7 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
       if (!f) continue;
       const hit = [];
       if (!Array.isArray(f.statusEffects)) f.statusEffects = [];
-      for (const st of (e.statuses || [])) { if (Math.random() * 100 < st.chance) { const ex = f.statusEffects.find(x => x && String(x.type).toLowerCase() === st.type); if (ex) ex.duration = Math.max(ex.duration || 0, st.duration); else f.statusEffects.push({ type: st.type, duration: st.duration, source: src }); hit.push(STATUS_LABEL[st.type] || st.type.toUpperCase()); } }
+      for (const st of (e.statuses || [])) { if (Math.random() * 100 < st.chance) { const ex = f.statusEffects.find(x => x && String(x.type).toLowerCase() === st.type && Number(x.duration)>0); if (ex) { if(cls!=='Crimson Empress') ex.duration = Math.max(ex.duration || 0, st.duration); } else { const se={type:st.type,duration:st.duration,source:src}; if(cls==='Crimson Empress'&&(st.type==='bleed'||st.type==='burn')){se.pctPerTurn=.04;se.crimsonDomain=true;} f.statusEffects.push(se); } hit.push(STATUS_LABEL[st.type] || st.type.toUpperCase()); } }
       let dealt = 0;
       if (arena.kind === 'pvp') {
         // PvP domain burst is lethal and cannot be prevented by skill shields/immunity.
@@ -423,6 +491,7 @@ function expand(arena, player, allies = [player], enemies = [], ctx = {}) {
     }
   } catch (e3) {}
   arena.domain = { ownerId: myId, ownerKeys: _ownerKeys(player), ownerName: player.name, side: 'hunter', name: e.shown, expiresAt: Date.now() + DOMAIN_TTL_MS, effectName: e.name, level: e.level, turnsLeft: e.turns, power: myPow, powerBreakdown: myPowerParts, quality: _quality(player), magicPower: Number(player.stats?.magicPower) || 0, className: player.domain.class };
+  _domainOwnerRefs.set(arena.domain,player); _domainEntityRefs.set(arena.domain,new Set([...allies,...enemies]));
   _register(arena, myId); for (const k of _ownerKeys(player)) _register(arena, k);
   player.domain.casts = (player.domain.casts || 0) + 1;
   const d = player.domain;

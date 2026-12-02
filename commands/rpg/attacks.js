@@ -225,32 +225,36 @@ module.exports = {
         return DB.formatAttack(atk, true) + (isEquipped ? ' ✅' : '');
       }).filter(Boolean);
 
-      const chunk = lines.slice(0, 20);
-      const more  = lines.length > 20 ? `\n...and ${lines.length - 20} more` : '';
-
-      // Push #96h-w: Equip buttons for the first unequipped patterns you own.
-      try {
-        const _un = ap.owned.filter(id => !ap.equipped.includes(id)).slice(0, 3);
-        if (Buttons && _un.length && ap.equipped.length < MAX_EQUIPPED) {
-          const _allText = [
-            ...(pro ? [UI.PRO_BAR, `🥋 *ALL OWNED PATTERNS (${ap.owned.length})* 💎`, UI.PRO_BAR] : [`🥋 *ALL OWNED PATTERNS (${ap.owned.length})*`, UI.FREE_BAR]),
-            `✅ = equipped · slots ${ap.equipped.length}/${MAX_EQUIPPED}`, ``, ...chunk, more, FRAME,
-            ...(pro ? [UI.PRO_MINI, `💎 *PRO ARSENAL* — ${ap.owned.length} owned`] : [UI.upsell()]),
-          ].join('\n');
-          return await Buttons.sendButtons(sock, chatId, { text: _allText, buttons: Buttons.quickReplies(_un.map(id => [`⚔️ Equip #${id}`, `/attacks equip ${id}`])) }, msg);
+      const pageSize = 20;
+      const pages = Math.max(1, Math.ceil(lines.length / pageSize));
+      const pageArgs = args.slice(1).map(x => String(x || '').toLowerCase());
+      let page = 1;
+      const pToken = pageArgs.find(x => /^p(?:age)?\d+$/.test(x));
+      if (pToken) page = parseInt(pToken.replace(/^p(?:age)?/, ''), 10) || 1;
+      else if (pageArgs[0] === 'page' || pageArgs[0] === 'p') page = parseInt(pageArgs[1], 10) || 1;
+      page = Math.max(1, Math.min(pages, page));
+      const chunk = lines.slice((page - 1) * pageSize, page * pageSize);
+      const pageText = [
+        ...(pro ? [UI.PRO_BAR, `🥋 *ALL OWNED PATTERNS (${ap.owned.length})* 💎`, UI.PRO_BAR] : [`🥋 *ALL OWNED PATTERNS (${ap.owned.length})*`, UI.FREE_BAR]),
+        `✅ = equipped · Page *${page}/${pages}* · slots ${ap.equipped.length}/${MAX_EQUIPPED}`,
+        ``, ...chunk, ``, FRAME,
+        ...(pro ? [UI.PRO_MINI, `💎 *PRO ARSENAL* — ${ap.owned.length} owned`] : [UI.upsell()]),
+      ].join('\n');
+      // Pro gets native page navigation and quick equip buttons (WhatsApp caps at 3).
+      // Free players receive the same complete paginated text with /attacks all page N instructions.
+      if (pro && Buttons) {
+        const btns = [];
+        if (page > 1) btns.push([`⬅️ Page ${page - 1}`, `/attacks all page ${page - 1}`]);
+        if (page < pages) btns.push([`➡️ Page ${page + 1}`, `/attacks all page ${page + 1}`]);
+        if (ap.equipped.length < MAX_EQUIPPED) {
+          for (const id of ap.owned.filter(id => !ap.equipped.includes(id)).slice((page - 1) * pageSize, page * pageSize)) {
+            btns.push([`⚔️ Equip #${id}`, `/attacks equip ${id}`]);
+            if (btns.length >= 3) break;
+          }
         }
-      } catch (e) {}
-      return sock.sendMessage(chatId, {
-        text: [
-          ...(pro ? [UI.PRO_BAR, `🥋 *ALL OWNED PATTERNS (${ap.owned.length})* 💎`, UI.PRO_BAR] : [`🥋 *ALL OWNED PATTERNS (${ap.owned.length})*`, UI.FREE_BAR]),
-          `✅ = equipped`,
-          ``,
-          ...chunk,
-          more,
-          FRAME,
-          ...(pro ? [UI.PRO_MINI, `💎 *PRO ARSENAL* — ${ap.owned.length} owned`] : [UI.upsell()]),
-        ].join('\n'),
-      }, { quoted: msg });
+        if (btns.length) { try { return await Buttons.sendButtons(sock, chatId, { text: pageText, buttons: Buttons.quickReplies(btns.slice(0, 3)) }, msg); } catch (e) {} }
+      }
+      return sock.sendMessage(chatId, { text: `${pageText}\n📄 Pages: /attacks all page <1-${pages}>` }, { quoted: msg });
     }
 
     // ── /attacks info <number> ────────────────────────────────────────────────
@@ -274,7 +278,7 @@ module.exports = {
         ...(pro ? [UI.PRO_MINI, equipped ? `💎 *PRO ARSENAL* — equipped` : owned ? `💎 *PRO ARSENAL* — owned` : `💎 *PRO ARSENAL* — not owned`] : [UI.upsell()]),
       ].join('\n');
       // Buy / Equip shortcut button (nothing to do when already equipped).
-      if (Buttons && !equipped) {
+      if (pro && Buttons && !equipped) {
         try {
           const _infoBtns = owned
             ? Buttons.quickReplies([[`⚔️ Equip #${num}`, `/attacks equip ${num}`]])

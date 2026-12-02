@@ -120,7 +120,7 @@ function _ev(db) { return db && db.event && db.event.active ? db.event : null; }
 function _gc(db) { try { return require('./AstralGroups').primaryOf(db, 'events') || null; } catch (e) { return null; } }
 function gcId(db) { const g = _gc(db); return g ? (g.groupId || g) : null; }
 function isEventGC(db, chatId) { const id = gcId(db); return !!(id && chatId && id === chatId); }
-function _p(db, player) { if (!player.eventStats) player.eventStats = {}; const id = _ev(db) ? _ev(db).id : (db.event ? db.event.id : 'none'); if (player.eventStats.id !== id) player.eventStats = { id, points: 0, kills: 0, bossKills: 0, hunterKills: 0, deaths: 0, dmg: 0, diedAt: 0, afk: false, spent: 0, joined: false, joinedAt: 0, dmgTaken: 0, skillsUsed: 0, crits: 0, domainCasts: 0, elvl: 1, exp: 0, hp: null, transform: null, artifacts: [], activeSince: 0, lastAct: 0, regenMark: 0 }; try { player.eventStats._pro = !!require('./UI').isPro(player); } catch (e) {} return player.eventStats; }
+function _p(db, player) { if (!player.eventStats) player.eventStats = {}; const id = _ev(db) ? _ev(db).id : (db.event ? db.event.id : 'none'); if (player.eventStats.id !== id) player.eventStats = { id, points: 0, kills: 0, bossKills: 0, hunterKills: 0, deaths: 0, dmg: 0, diedAt: 0, afk: false, spent: 0, joined: false, joinedAt: 0, dmgTaken: 0, skillsUsed: 0, crits: 0, domainCasts: 0, elvl: 1, exp: 0, hp: null, transform: null, artifacts: [], activeSince: 0, lastAct: 0, regenMark: 0, crimsonLastStandUsed: false }; try { player.eventStats._pro = !!require('./UI').isPro(player); } catch (e) {} return player.eventStats; }
 function isJoined(db, player) { const ev = _ev(db); return !!(ev && player && player.eventStats && player.eventStats.id === ev.id && player.eventStats.joined); }
 function _tag(p) { const id = String(_pid(p) || ''); const d = id.split('@')[0].split(':')[0]; return /^\d{5,}$/.test(d) ? `@${d}` : ''; }
 // Push #96h-z: every name carries the hunter's tag so everyone knows who is who.
@@ -374,8 +374,7 @@ function attackMonster(db, player, targetId, skillName = null) {
   { const UC = require('./UnifiedCombat'); const ca = UC.canAct(P); if (!ca.canAct) { _domainTurn(player, lines, P); _commit(P); const fx = (P.statusEffects || []).find(e => String(e.type || '').toLowerCase() === { stunned: 'stun', frozen: 'freeze', paralyzed: 'paralyze' }[ca.reason]); lines.push(`😵 *${_name(player)}* is ${ca.reason}${fx && fx.duration ? ` (${fx.duration} more turn${fx.duration === 1 ? '' : 's'})` : ''} and cannot act this turn.`);
     // Push #96h-z9: a helpless hunter is punished — the beast retaliates on a stunned/frozen attacker.
     if (P.stats.hp > 0 && !m.defeated && m.hp > 0) { const _mc = (10 + (m.critBonus || 0) + (m.isBoss ? 8 : 0)) > Math.random() * 100; let back = 0; try { back = require('../dungeons/GateRaid').monsterDamage({ ...m, atk: Math.floor(m.atk * _monDebuff(ev, m, P) * (m.isBoss ? 1.3 : 1)), _raid: false }, Math.floor(h.def * _domainMult(player, 'def')), P) || 0; } catch (e) { back = 0; } if (!back) back = _dmg(m.atk * _monDebuff(ev, m, P) * (m.isBoss ? 1.3 : 1), Math.floor(h.def * _domainMult(player, 'def')), _mc ? 1.5 : 1);
-      P.stats.hp = Math.max(0, (P.stats.hp || 0) - back); st.dmgTaken += back; lines.push(`🩸 *${m.name}* #${m.id} punishes the helpless hunter for *${back.toLocaleString()}*${_mc ? ' 💥' : ''} — ${_name(player)}: ${P.stats.hp}/${h.maxHp} HP`);
-      if (P.stats.hp <= 0) { st.deaths++; st.diedAt = Date.now(); st.statusEffects = []; st.tempBuffs = {}; st.transform = null; P.transform = null; lines.push(`💀 *${_name(player)} was slain by ${m.name}!* Respawn in ${st._pro ? 30 : 60} min.`); } _commit(P); }
+      const _pHpBefore=Number(P.stats.hp)||0; if(_pHpBefore>0&&_pHpBefore-back<=0){try{const CP=require('./ClassPower'),CE=require('./CrimsonEmpressSystem');if(CP.passiveMultipliers(P).crimsonLastStand&&CE.shouldLastStand(P,true))back=Math.max(0,_pHpBefore-1);}catch(e){}} P.stats.hp=Math.max(0,_pHpBefore-back); st.dmgTaken+=back; lines.push(`🩸 *${m.name}* #${m.id} punishes the helpless hunter for *${back.toLocaleString()}*${_mc?' 💥':''} — ${_name(player)}: ${P.stats.hp}/${h.maxHp} HP`); if(P.stats.hp<=0){st.deaths++;st.diedAt=Date.now();st.statusEffects=[];st.tempBuffs={};st.transform=null;P.transform=null;lines.push(`💀 *${_name(player)} was slain by ${m.name}!* Respawn in ${st._pro?30:60} min.`);} _commit(P); }
     return { ok: true, text: lines.join('\n'), tailText: '', flow: null, monster: m }; } }
   if (P.stats.hp <= 0) { st.deaths++; st.diedAt = Date.now(); st.statusEffects = []; st.tempBuffs = {}; st.transform = null; P.transform = null; _commit(P); return { ok: true, text: [...lines, `💀 *${_name(player)}* bleeds out! Respawn in ${st._pro ? 30 : 60} min.`].join('\n'), tailText: '', flow: null, monster: m }; }
   // Push #96h-c: AUTO-WIRED. The strike runs through the real raid engine (gear, weapon,
@@ -419,6 +418,7 @@ function attackMonster(db, player, targetId, skillName = null) {
     let back = 0; try { back = require('../dungeons/GateRaid').monsterDamage({ ...m, atk: Math.floor(m.atk * _monDebuff(ev, m, P) * (m.isBoss ? 1.3 : 1)), _raid: false }, Math.floor(h.def * _domainMult(player, 'def')), P) || 0; } catch (e) { back = 0; }
     if (!back) back = _dmg(m.atk * _monDebuff(ev, m, P) * (m.isBoss ? 1.3 : 1), Math.floor(h.def * _domainMult(player, 'def')), mc ? 1.5 : 1);
     const _pHpBefore = P.stats.hp || 0;
+    if(_pHpBefore>0&&_pHpBefore-back<=0){try{const CP=require('./ClassPower'),CE=require('./CrimsonEmpressSystem');if(CP.passiveMultipliers(P).crimsonLastStand&&CE.shouldLastStand(P,true))back=Math.max(0,_pHpBefore-1);}catch(e){}}
     P.stats.hp = Math.max(0, (P.stats.hp || 0) - back); st.dmgTaken += back;
     const counterLine = `🩸 *${m.name}* counters for *${back.toLocaleString()}*${mc ? ' 💥' : ''} — ${_name(player)}: ${P.stats.hp}/${h.maxHp} HP`;
     lines.push(counterLine);
@@ -475,7 +475,8 @@ function _strike(db, ev, atkP, defP, skillName, lines) { // atkP/defP are event 
   if (!res) { const c = Math.random() * 100 < h.crit; res = { damage: _dmg(h.atk, vt.def, c ? 1.6 : 1), isCrit: c }; }
   const _ar = atkP._real || atkP;
   if (res.missed && domainActive(_ar)) { res.missed = false; res.damage = res.damage || _dmg(h.atk, vt.def, 1); lines.push(`🌌 Inside *${domainActive(_ar).name}* ${_name(atkP)}'s moves cannot miss.`); }
-  const crit = !!res.isCrit; const dmg = Math.max(0, Math.floor((res.damage || 0) * _domainMult(_ar, 'atk') * _hunterDebuff(_ar, defP._real || defP)));
+  const crit = !!res.isCrit; let dmg = Math.max(0, Math.floor((res.damage || 0) * _domainMult(_ar, 'atk') * _hunterDebuff(_ar, defP._real || defP)));
+  if((defP.stats?.hp||0)>0&&(defP.stats.hp||0)-dmg<=0){try{const CP=require('./ClassPower'),CE=require('./CrimsonEmpressSystem');if(CP.passiveMultipliers(defP).crimsonLastStand&&CE.shouldLastStand(defP,true))dmg=Math.max(0,(defP.stats.hp||0)-1);}catch(e){}}
   if (res.skillUsed) as.skillsUsed++; if (crit) as.crits++;
   as.dmg += dmg; ds.dmgTaken += dmg;
   lines.push(`${res.skillUsed ? `✨ *${res.skillUsed.name}*` : '🗡️'} *${_name(atkP)}* → *${_name(defP)}*: *${dmg.toLocaleString()}*${crit ? ' 💥CRIT' : ''}${res.missed ? ' (missed)' : ''}`);

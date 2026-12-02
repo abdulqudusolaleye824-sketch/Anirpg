@@ -125,12 +125,14 @@ function executeMonsterAI(monster, player, ctx = null) {
   try { const _gb = require('../../rpg/utils/GearSystem').getEquippedBonuses(player); _gearDef0 = _gb.def || 0; _gearSpd0 = _gb.speed || 0; } catch (e) {}
   let _titleDef0 = 0; try { _titleDef0 = require('../../rpg/utils/TitleSystem').getEquippedBoost(player).def || 0; } catch (e) {}
   let _defTot = ((player.stats.def || 0) + _gearDef0 + _titleDef0 + (player.weapon?.defense || 0));
+  try { const _pmD=require('../../rpg/utils/ClassPower').passiveMultipliers(player); _defTot=Math.floor(_defTot*(1+(_pmD.def||0)/100)*((_pmD.formDef)||1)); } catch(e) {}
   try { _defTot = Math.floor(_defTot * (1 + _UCm.tempBuffPct(player, 'def') / 100)); } catch (e) {} // Push #95: hunter DEF buffs/debuffs count
   if (_contract && _contract.pierce) _defTot = Math.floor(_defTot * (1 - _contract.pierce / 100));
   const defReduc = Math.floor(_defTot * 0.4); // Push #89: title + weapon count
 
   // Player dodge
-  const speedDiff = ((player.stats.speed || 100) + _gearSpd0) - (monster.stats.speed || 80);
+  let _pSpeed=(player.stats.speed||100)+_gearSpd0; try { const _pmS=require('../../rpg/utils/ClassPower').passiveMultipliers(player); _pSpeed=Math.floor(_pSpeed*(1+(_pmS.speed||0)/100)*((_pmS.formSpeed)||1)); } catch(e) {}
+  const speedDiff = _pSpeed - (monster.stats.speed || 80);
   const dodge     = Math.max(0, Math.min(0.30, speedDiff / 200));
   let _mAccMod = 1; try { _mAccMod = require('../../rpg/utils/StatusEffectManager').getStatModifiers(monster).accuracyMod; } catch (e) {}
   const _blindMiss = _mAccMod < 1 && Math.random() >= _mAccMod; // Push #96h-j: blind/fear cut the beast's accuracy by the status table
@@ -149,17 +151,30 @@ function executeMonsterAI(monster, player, ctx = null) {
   try { require('../../rpg/utils/JobSystem').noteStruck(player); } catch (e) {} // Push #96: Brawler counter window
   if (_pm && _pm.job && _pm.job.monsterDmgTaken) finalDmg = Math.max(1, Math.floor(finalDmg * (1 + _pm.job.monsterDmgTaken / 100))); // Push #95: Beast King
   try { finalDmg = Math.max(1, Math.floor(finalDmg * (1 + _UCm.tempBuffPct(player, 'damageTaken') / 100) * _UCm.weakenTakenMult(player))); } catch (e) {} // Push #95: damage-taken buffs/debuffs + WEAKEN
+  // Saiyan Instant Step evades the next hit and returns a 200% ATK counter.
+  let _instantLine='';
+  try {
+    const sh=player.tempBuffs&&player.tempBuffs.shield;
+    if(sh&&sh.immune&&Number(player.saiyanCounterPct)>0) {
+      delete player.tempBuffs.shield; const pct=Number(player.saiyanCounterPct)||200; delete player.saiyanCounterPct; delete player.saiyanCounterTurns;
+      const pm=require('../../rpg/utils/ClassPower').passiveMultipliers(player);
+      const counter=Math.floor((Number(player.stats.atk)||0)*pct/100*(1+(pm.atk||0)/100)*(pm.formAtk||1));
+      monster.stats.hp=Math.max(0,(Number(monster.stats.hp)||0)-counter); finalDmg=0;
+      _instantLine=`👺 Instant Step evaded the hit and countered ${monster.name} for ${counter} damage.`;
+    }
+  } catch(e) {}
   // Push #103b: class combat snippets (Warrior parry, decoys, elemental barrier, formation) then summons soak, then shields.
-  let _absLine = '';
+  let _absLine = _instantLine ? `\n${_instantLine}` : '';
   try { const _ih = require('../../rpg/utils/ClassSnippets').incomingHit(player, monster, finalDmg); if (_ih.lines.length) { finalDmg = Math.max(0, Math.floor(_ih.raw)); _absLine += '\n' + _ih.lines.join('\n'); } } catch (e) {}
   try { const SMk = require('../../rpg/utils/Summons'); if (finalDmg > 0) { const _sk = SMk.soak(player, finalDmg); if (_sk.lines.length) { finalDmg = _sk.dmg; _absLine += '\n' + _sk.lines.join('\n'); } } } catch (e) {}
   // Push #93/#94: Bone Wall / shields absorb before HP.
   try { const NX = require('../../rpg/utils/Necromancy'); const ab = NX.absorb(player, finalDmg); if (ab && ab.absorbed > 0) { finalDmg = ab.dmg; _absLine = `\n${NX.shieldLine(ab, player.name) || `🛡️ Shield absorbs *${ab.absorbed}*`}`; } } catch (e) {}
   player.stats.hp = Math.max(0, player.stats.hp - finalDmg);
+  if(player.stats.hp<=0) { try { const ny=require('../../rpg/utils/SaiyanSystem').tryNeverYield(player,1); if(ny) _instantLine=`🧬 NEVER YIELD — survived at ${ny.hp} HP; ATK +50% for 2 turns`; } catch(e) {} }
   try { require('../../rpg/utils/ClassSnippets').noteHp(player); } catch (e) {}
   let passiveLines = '';
   if (_pm) {
-    if (_pm.surviveLethal && player.stats.hp <= 0 && (!player._lethalUsedAt || Date.now() - player._lethalUsedAt > 2 * 3600e3)) { player.stats.hp = 1; player._lethalUsedAt = Date.now(); passiveLines += `\n🛡️ *Undying will!* You survive at 1 HP.`; }
+    if (_pm.surviveLethal && player.stats.hp <= 0 && !player._undyingVigorUsed) { player.stats.hp = 1; player._undyingVigorUsed = true; passiveLines += `\n🛡️ *Undying will!* You survive at 1 HP.`; }
     if (_pm.reflect > 0 && monster.stats) { const r = Math.max(1, Math.floor(finalDmg * _pm.reflect / 100)); monster.stats.hp = Math.max(0, monster.stats.hp - r); passiveLines += `\n🔁 Reflected *${r}* damage back!`; }
     if (_pm.regenFlat > 0 && player.stats.hp > 0) { const b = player.stats.hp; player.stats.hp = Math.min(_effMax(player), b + _pm.regenFlat); if (player.stats.hp > b) passiveLines += `\n💞 Regenerated *${player.stats.hp - b}* HP.`; }
   }
@@ -173,7 +188,7 @@ function executeMonsterAI(monster, player, ctx = null) {
 
   let msg = `\n${FRAME}\n🔄 ${monster.name.toUpperCase()}'S TURN${mPro ? ' 💎' : ''}\n${FRAME}\n${_supportTxt}`;
   msg += `${monster.emoji} ${monster.name} ${abilityName ? 'uses *' + abilityName + '*!' : 'attacks!'}\n💬 "${line}"\n${FRAME}\n`;
-  msg += `${_mCrit ? '💥 *CRITICAL HIT!* ' : ''}💥 You take *${finalDmg}* damage!${_absLine}${passiveLines}${fxLines}\n❤️ Your HP: ${Math.max(0, player.stats.hp)}/${_effMax(player)}\n`;
+  msg += `${_instantLine && !_absLine.includes(_instantLine) ? `\n${_instantLine}` : ''}${_mCrit ? '💥 *CRITICAL HIT!* ' : ''}💥 You take *${finalDmg}* damage!${_absLine}${passiveLines}${fxLines}\n❤️ Your HP: ${Math.max(0, player.stats.hp)}/${_effMax(player)}\n`;
   // Push #95: DOMAINS — bosses and B-rank+ monsters may expand theirs.
   try { const DS = require('../../rpg/utils/DomainSystem'); const arena = ctx && ctx.dungeon ? DS.arenaOf(ctx.dungeon) : null; if (arena) { const tl = DS.tick(arena); if (tl) msg += `\n${tl}\n`; const _cd = { boss: !!monster.isBoss, rank: monster.rank }; const dl = monster._domainArmedAt ? DS.monsterTry(arena, monster, [player], { ..._cd, armed: true }) : DS.monsterWarn(arena, monster, [player], _cd); if (dl) msg += `\n${dl}\n`; } } catch (e) {} // Push #103b: warns one turn, unfolds the next
   return msg;
@@ -224,7 +239,7 @@ const _tlsOf = (pl) => { let t = 0; try { for (const v of Object.values(pl.tempB
 module.exports = {
   name: 'dungeon',
   description: 'Tower Dungeon System — Party of 2-5, 20 floors, boss every 5 floors',
-  tryTurnLock, releaseTurnLock,
+  tryTurnLock, releaseTurnLock, executeMonsterAI,
 
   async execute(sock, msg, args, getDatabase, saveDatabase, sender) {
     const _sub0 = String(args[0] || '').toLowerCase();
@@ -1290,11 +1305,14 @@ module.exports = {
           critChance: (player.stats.critChance || 0) + (_artStats.critChance || 0) + (_gearB.crit || 0)
         };
         const pEnt = { name: player.name, stats: pStats, skills: player.skills, class: { name: className }, awakenRank: player.awakenRank, hunterRank: player.hunterRank, rank: player.rank, level: player.level, inventory: player.inventory, jid: player.jid || sender, tempBuffs: (player.tempBuffs = player.tempBuffs || {}), energyType: player.energyType || 'Energy', /* Fix (10-26, BUG-176): rank-locked skills read the hunter's awakening rank; self-buffs land on the REAL player (shared tempBuffs) */ statusEffects: player.statusEffects || [], weapon: player.weapon };
+        for (const [k,v] of Object.entries(player)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) pEnt[k]=v;
         const mEnt = { name: monster.name, stats: monster.stats, skills: {}, abilities: monster.abilities || [], statusEffects: monster.statusEffects || [], tempBuffs: (monster.tempBuffs = monster.tempBuffs || {}) };
 
         let _burstD = null; // Push #103b: corpse-burst skills eat REAL corpses
         try { const SMb = require('../../rpg/utils/Summons'); const _pb = require('../../rpg/utils/SkillCatalog').resolveSkill(player, skillName, { allowLibrary: true }); if (_pb.ok && SMb.isBurstSkill(_pb.entry || _pb.skill)) { _burstD = SMb.corpseBurst(player, _pb.entry || _pb.skill, sd); if (!_burstD.ok) return sock.sendMessage(chatId, { text: `❌ ${_burstD.error}` }, { quoted: msg }); } } catch (e) { _burstD = null; }
         const result = ImprovedCombat.executeSkill(pEnt, mEnt, skillName);
+        for (const k of Object.keys(player)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) delete player[k];
+        for (const [k,v] of Object.entries(pEnt)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) player[k]=v;
         if (!result.success) return sock.sendMessage(chatId, { text: `❌ ${result.message}` }, { quoted: msg });
         if (_burstD && _burstD.used && result.damage > 0) { const _ex = Math.floor(result.damage * (_burstD.bonusMult - 1)); mEnt.stats.hp = Math.max(0, (mEnt.stats.hp || 0) - _ex); result.message = `${_burstD.lines.join('\n')}\n${result.message}${_ex > 0 ? `\n💥 Corpse-fire adds *${_ex.toLocaleString()}* damage.` : ''}`; }
         if (mEnt.stats.hp <= 0) { try { require('../../rpg/utils/Corpses').recordMonster(sd, { name: monster.name, level: monster.level, atk: mEnt.stats.atk, def: mEnt.stats.def, maxHp: mEnt.stats.maxHp, emoji: monster.emoji, isBoss: !!monster.isBoss }, player.name); } catch (e) {} } // Push #103b
@@ -1462,6 +1480,8 @@ module.exports = {
       let _burstD = null; // Push #103b: corpse-burst skills eat REAL corpses
       try { const SMb = require('../../rpg/utils/Summons'); const _pb = require('../../rpg/utils/SkillCatalog').resolveSkill(player, skillName, { allowLibrary: true }); if (_pb.ok && SMb.isBurstSkill(_pb.entry || _pb.skill)) { _burstD = SMb.corpseBurst(player, _pb.entry || _pb.skill, dungeon); if (!_burstD.ok) return sock.sendMessage(chatId, { text: `❌ ${_burstD.error}` }, { quoted: msg }); } } catch (e) { _burstD = null; }
       const result = ImprovedCombat.executeSkill(pEnt, mEnt, skillName);
+        for (const k of Object.keys(player)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) delete player[k];
+        for (const [k,v] of Object.entries(pEnt)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) player[k]=v;
       if (!result.success) return sock.sendMessage(chatId, { text: `❌ ${result.message}` }, { quoted: msg });
       if (_burstD && _burstD.used && result.damage > 0) { const _ex = Math.floor(result.damage * (_burstD.bonusMult - 1)); mEnt.stats.hp = Math.max(0, (mEnt.stats.hp || 0) - _ex); result.message = `${_burstD.lines.join('\n')}\n${result.message}${_ex > 0 ? `\n💥 Corpse-fire adds *${_ex.toLocaleString()}* damage.` : ''}`; }
       if (mEnt.stats.hp <= 0) { try { require('../../rpg/utils/Corpses').recordMonster(dungeon, { name: monster.name, level: monster.level, atk: mEnt.stats.atk, def: mEnt.stats.def, maxHp: mEnt.stats.maxHp, emoji: monster.emoji, isBoss: !!monster.isBoss }, player.name); } catch (e) {} } // Push #103b

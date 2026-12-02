@@ -351,6 +351,8 @@ function applySupportFields(entry, caster, target, opts = {}) {
   const max = (() => { try { return (opts.effMaxOf && opts.effMaxOf(u)) || require('./GearSystem').effectiveMaxHp(u); } catch (e) { return u.stats.maxHp || 100; } })();
   const power = Number(opts.healPower) || 1;
   u.tempBuffs = u.tempBuffs || {};
+  if (entry.crimsonTransformation) { try { const tr=require('./Transformation').applyCrimson(u,entry); if(tr.ok)lines.push(...tr.lines); else if(!require('./Transformation').active(u)?.crimson)lines.push(`❌ ${tr.error}`); } catch(e) { lines.push(`❌ Blood Overdrive transformation could not start.`); } }
+  if(Number(entry.periodicDrainPct)>0){u.tempBuffs[`${entry.name}:periodicDrain`]={stat:'periodicDrain',amount:Number(entry.periodicDrainPct),duration:(Number(entry.periodicDrainTurns)||3)+1,source:entry.name};lines.push(`🩸 *${who}* awakens ${entry.periodicDrainPct}% blood drain on each turn for ${entry.periodicDrainTurns||3} turns`);}
   if (entry.convertPct > 0) {
     u.tempBuffs.convert = { pct: entry.convertPct, duration: (entry.convertTurns || 2) + 1, source: entry.name };
     lines.push(`🩸 *${who}* converts ${entry.convertPct}% of damage taken into HP next turn (${entry.convertTurns || 2} turns)`);
@@ -366,6 +368,22 @@ function applySupportFields(entry, caster, target, opts = {}) {
       u.tempBuffs.shield = { amount: pool, pct: rate ? entry.shieldPct / 100 : 1, duration: (entry.shieldTurns || 3) + 1, source: entry.name };
       lines.push(rate ? `🛡️ *${who}* warded — ${entry.shieldPct}% of every hit absorbed for ${entry.shieldTurns} turns (${pool} HP pool)` : `🛡️ *${who}* shielded for ${pool} HP (${entry.shieldPct}% max HP, ${entry.shieldTurns} turns)`);
     }
+  }
+  if (Number(entry.energyRegenPct) > 0) {
+    u.tempBuffs[`${entry.name}:energyRegen`] = { stat: 'energyRegen', amount: Number(entry.energyRegenPct), duration: (Number(entry.duration) || 5) + 1, source: entry.name };
+    lines.push(`⚡ *${who}* regenerates ${entry.energyRegenPct}% max energy per turn (${entry.duration || 5} turns)`);
+  }
+  if (Number(entry.energyDiscountPct) > 0) {
+    u.tempBuffs[`${entry.name}:energyDiscount`] = { stat: 'energyDiscount', amount: -Math.abs(Number(entry.energyDiscountPct)), duration: (Number(entry.duration) || 5) + 1, source: entry.name };
+    lines.push(`⚡ *${who}* skill costs -${entry.energyDiscountPct}% (${entry.duration || 5} turns)`);
+  }
+  if (Number(entry.healOnDamagePct) > 0) {
+    u.tempBuffs[`${entry.name}:healOnDamage`] = { stat: 'healOnDamage', amount: Number(entry.healOnDamagePct), duration: (Number(entry.duration) || 5) + 1, source: entry.name, usedTurn: null };
+    lines.push(`💞 *${who}* heals ${entry.healOnDamagePct}% max HP when damaged (once per turn)`);
+  }
+  if (entry.exhaustion && !entry.crimsonTransformation) {
+    u.tempBuffs[`${entry.name}:exhaustAfter`] = { stat: 'exhaustAfter', duration: 7, stats: entry.exhaustion.stats, turns: Number(entry.exhaustion.duration) || 4, source: entry.name };
+    lines.push(`🩸 Blood Exhaustion follows when Overdrive ends (${entry.exhaustion.duration} turns)`);
   }
   if (entry.energyPct > 0 && u.stats.maxEnergy) {
     const e = Math.floor(u.stats.maxEnergy * entry.energyPct / 100);
@@ -386,8 +404,10 @@ function applySupportFields(entry, caster, target, opts = {}) {
     lines.push(`🪞 *${who}* reflects ${entry.reflectPct}% of damage taken for ${entry.reflectTurns} turns`);
   }
   if (entry.cleanse && Array.isArray(u.statusEffects) && u.statusEffects.length) {
-    const n = u.statusEffects.length; u.statusEffects = [];
-    lines.push(`✨ *${who}* cleansed (${n} effect${n === 1 ? '' : 's'})`);
+    const bad = new Set(['burn','poison','bleed','weaken','weakened','stun','freeze','paralyze','fear','blind','silence','curse','trueslow','slow']);
+    const limit = entry.cleanse === true ? u.statusEffects.length : Math.max(1, Number(entry.cleanse) || 1);
+    let removed = 0; u.statusEffects = u.statusEffects.filter(e => { if (removed >= limit || !bad.has(String(e.type || '').toLowerCase())) return true; removed++; return false; });
+    if (removed) lines.push(`✨ *${who}* cleansed ${removed} debuff${removed === 1 ? '' : 's'}`);
   }
   try { if (lines.length && caster && (caster.jid || caster.dailyQuests)) require('./DailyQuestSystem').creditBuff(caster); } catch (e) {} // Push #96h: buff quest
   return { lines };
@@ -425,10 +445,10 @@ function _lineStatuses(line, whole = '') {
   }
   return out;
 }
-const STAT_ALIAS = { atk: 'atk', attack: 'atk', 'magic damage': 'atk', damage: 'atk', dmg: 'atk', 'magic power': 'atk', 'magic pwr': 'atk', def: 'def', defense: 'def', defence: 'def', armor: 'def', armour: 'def', spd: 'speed', speed: 'speed', agility: 'speed', crit: 'crit', 'crit chance': 'crit', 'critical chance': 'crit', 'crit rate': 'crit', dodge: 'dodge', evasion: 'dodge', accuracy: 'accuracy', 'all stats': 'all', 'all enemy stats': 'all', 'max hp': 'maxhp' };
+const STAT_ALIAS = { atk: 'atk', attack: 'atk', 'magic damage': 'atk', damage: 'damage', dmg: 'damage', 'magic power': 'magicPower', 'magic pwr': 'magicPower', 'crit damage':'critDamage', def: 'def', defense: 'def', defence: 'def', armor: 'def', armour: 'def', spd: 'speed', speed: 'speed', agility: 'speed', crit: 'crit', 'crit chance': 'crit', 'critical chance': 'crit', 'crit rate': 'crit', dodge: 'dodge', evasion: 'dodge', accuracy: 'accuracy', 'all stats': 'all', 'all enemy stats': 'all', 'max hp': 'maxhp' };
 for (const k of ['crit', 'crit chance', 'critical chance', 'crit rate']) STAT_ALIAS[k] = 'critChance'; // EffectParser's name for it
 for (const k of ['lifesteal', 'life steal', 'leech']) STAT_ALIAS[k] = 'lifesteal'; // Push #103j (BUG-124): "+30% lifesteal" is a real buff stat
-const STAT_RX = 'atk|attack|magic damage|magic power|magic pwr|damage|dmg|def|defen[cs]e|armou?r|spd|speed|agility|crit(?: chance| rate)?|critical chance|dodge|evasion|accuracy|lifesteal|life steal|leech|all (?:enemy )?stats';
+const STAT_RX = 'atk|attack|magic damage|magic power|magic pwr|damage|dmg|def|defen[cs]e|armou?r|spd|speed|agility|crit(?: damage| chance| rate)?|critical chance|dodge|evasion|accuracy|lifesteal|life steal|leech|all (?:enemy )?stats';
 function augmentContract(effect, parsed, statuses) {
   const addS = [], addB = [], addD = [];
   const has = (arr, stat) => (arr || []).some(x => x && x.stat === stat);
@@ -617,6 +637,13 @@ function normalise(className, raw, index) {
     }
   }
   const isPassive = type === 'passive' || /•\s*passive/i.test(effect);
+  // Explicit contracts for two reported domain abilities whose prose parser previously
+  // treated their effect lines as flavor instead of a live combat modifier.
+  const _skillKey=name.toLowerCase();
+  if(className==='Monster'&&_skillKey==='domain of the behemoth'&&!parsed.buffs.some(b=>b&&b.stat==='damage'))parsed.buffs.push({stat:'damage',amount:100,duration:3});
+  if(className==='BloodKnight'&&_skillKey==='domain of the blood god'){
+    parsed.buffs=parsed.buffs.filter(b=>b&&b.stat!=='critDamage');parsed.buffs.push({stat:'critDamage',amount:100,duration:3});
+  }
   shamanStatuses(className, { type, isPassive, statuses, index, noFill: true }); // Push #103h (owner): Shaman afflictions = blind/curse/poison
 
   const energyCost = Math.max(0, Number(
@@ -626,7 +653,7 @@ function normalise(className, raw, index) {
 
   // Push #96h-k: a cost written in the effect text ("• 100 energy — …") IS the cost.
   const _statedCost = (() => { const m = String(effect || '').match(/(?:^|\n)[•\s]*(\d{1,3})\s*(?:energy|mana|rage|focus|chi|holy|hunger)\b/i) || String(effect || '').match(/costs?\s*(\d{1,3})\s*(?:energy|mana)/i); return m ? Number(m[1]) : null; })();
-  const energyCostFinal = isPassive ? 0 : (_statedCost != null ? _statedCost : (energyCost > 0 ? energyCost : 20 + index * 2)); // no free active skills
+  const energyCostFinal = (raw.saiyanEffect === 'transformForm' || isPassive) ? 0 : (_statedCost != null ? _statedCost : (energyCost > 0 ? energyCost : 20 + index * 2)); // no free active skills
   // Damage as a % of ATK. If the description states a multiplier, honour it;
   // otherwise ramp by index so late skills are meaningfully stronger.
   const statedPct = parsed.damageMultiplier ? Math.round(parsed.damageMultiplier * 100) : 0;
@@ -635,6 +662,7 @@ function normalise(className, raw, index) {
     : type === 'buff' ? (statedPct || 100) // Push #88: a buff skill still lands a full-strength strike, then the buff doubles what follows
     : type === 'debuff' && !statedPct ? 60 // Push #103f-3: a pure debuff (Hex…) is a 60% ATK tap — the debuff is the point, not the hit
     : (statedPct || 100 + index * 6);
+  if((className==='Monster'&&_skillKey==='domain of the behemoth')||(className==='BloodKnight'&&_skillKey==='domain of the blood god'))damagePct=0;
   // Push #96h-m: CLASS POWER — Archer & Berserker skills AND buffs are 50% stronger. Applied to
   // the contract numbers themselves so the listed Mechanics line and the engines agree.
   const _cp = CLASS_POWER[className] || 1;
@@ -685,12 +713,27 @@ function normalise(className, raw, index) {
     name, className, index,
     type: isPassive ? 'passive' : type,
     isPassive, fromClassFile: !!raw.fromClassFile,
+    levelScaling: raw.levelScaling || null,
+    saiyanEffect: raw.saiyanEffect || raw._spec?.saiyanEffect || null,
+    crimsonTransformation: !!raw.crimsonTransformation,
+    formName: raw.formName || null,
+    energyCostLv5: Number(raw.energyCostLv5) || 0,
+    selfEnergyCostPct: Number(raw.selfEnergyCostPct)||0,
+    damagePctLv5: Number(raw.damagePctLv5) || 0,
+    hits: raw.hits || raw._spec?.hits || null,
+    formName: raw.formName || raw._spec?.formName || null,
+    requiredLevel: raw.requiredLevel || raw._spec?.requiredLevel || null,
+    counterPct: raw.counterPct ?? raw._spec?.counterPct ?? 0, dynamicHpAtk: !!(raw.dynamicHpAtk || raw._spec?.dynamicHpAtk),
+    selfHpCostPct: Number(raw.selfHpCostPct ?? raw._spec?.selfHpCostPct) || 0, selfDamageTakenPct: Number(raw.selfDamageTakenPct ?? raw._spec?.selfDamageTakenPct) || 0,
+    areaTarget: !!(raw.areaTarget || raw._spec?.areaTarget), chargeTurns: Number(raw.chargeTurns ?? raw._spec?.chargeTurns) || 0,
+    chargeCCImmune: !!(raw.chargeCCImmune || raw._spec?.chargeCCImmune), executeBelowPct: Number(raw.executeBelowPct ?? raw._spec?.executeBelowPct) || 0,
+    nonBossOnly: !!(raw.nonBossOnly || raw._spec?.nonBossOnly),
     description: desc,
     effect,
-    animation: raw.animation || `⚡ ${name}!\n💥 The technique lands!`,
+    animation: raw.animation || (className === 'Crimson Empress' ? null : `⚡ ${name}!\n💥 The technique lands!`),
     cooldown: Math.max(0, Number(raw.cooldown ?? 2) || 0),          // turns (legacy unit)
     energyCost: energyCostFinal,
-    damagePct,
+    damagePct: raw.damagePct != null ? Math.max(0, Number(raw.damagePct) || 0) : damagePct,
     flatDamage: Number(raw.damage ?? 0) || 0,
     // Push #103h (BUG-122): "ignores N% DEF / armor penetration N% / ignoring (all) defense(s) / penetrating through
     // defenses" and "ignores dodge / cannot be dodged / never misses / guaranteed hit" are CONTRACTS every engine honours.
@@ -704,6 +747,8 @@ function normalise(className, raw, index) {
     drainHealPct: _hpPct.drainHeal || 0,
     selfCostPct: _hpPct.cost || 0,
     lifestealPct: _lifestealPct(effect, desc, parsed), // Push #96h-z20: "heals for X% of damage dealt" is a CONTRACT every engine pays
+    periodicDrainPct: className==='BloodKnight'&&_skillKey==='domain of the blood god'?5:(Number(raw.periodicDrainPct)||0),
+    periodicDrainTurns: className==='BloodKnight'&&_skillKey==='domain of the blood god'?3:(Number(raw.periodicDrainTurns)||0),
     buffs: parsed.buffs || [],
     debuffs: parsed.debuffs || [],
     selfDebuffs: parsed.selfDebuffs || [],
@@ -743,6 +788,28 @@ function shamanStatuses(className, e) {
   const seen = new Set(); for (let i = statuses.length - 1; i >= 0; i--) { if (seen.has(statuses[i].type)) statuses.splice(i, 1); else seen.add(statuses[i].type); }
   if (!e.noFill && !statuses.length && e.type !== 'heal' && e.type !== 'buff') statuses.push({ type: ['poison', 'blind', 'curse'][(e.index || 0) % 3], chance: 100, duration: 3 });
 }
+function rebuildCrimsonMechanics(e) {
+  const base=String(e.description||'').replace(/\s*Mechanics:\s[\s\S]*$/,'').trim();
+  const labels={atk:'ATK',def:'DEF',speed:'SPD',critChance:'Crit Rate',critDamage:'Crit DMG',lifesteal:'Lifesteal',damageTaken:'damage taken',healingReceived:'healing received',energyRegen:'Energy regeneration',energyDiscount:'Energy cost'};
+  const m=[];
+  if(!e.isPassive&&e.damagePct>0&&!['buff','heal'].includes(String(e.type||'').toLowerCase()))m.push(`${e.damagePct}% ATK`);
+  for(const b of e.buffs||[])if(b.stat!=='damage')m.push(`${labels[b.stat]||b.stat} +${Math.abs(Number(b.amount)||0)}% for ${b.duration||2} turns`);
+  for(const d of e.debuffs||[])m.push(`target ${labels[d.stat]||d.stat} −${Math.abs(Number(d.amount)||0)}% for ${d.duration||2} turns`);
+  for(const st of e.statuses||[])m.push(`${st.chance??100}% chance to inflict ${String(st.type).toUpperCase()} for ${st.duration||1} turns`);
+  if(e.healingPct)m.push(`restores ${e.healingPct}% max HP`);
+  if(e.drainPct)m.push(`drains ${e.drainPct}% target max HP`);
+  if(e.drainHealPct)m.push(`heals ${e.drainHealPct}% of the drained amount`);
+  if(e.bloodRestore)m.push(`restores ${e.bloodRestore}% max Blood`);
+  if(e.energyRegenPct)m.push(`party Energy regeneration +${e.energyRegenPct}% for ${e.duration||5} turns`);
+  if(e.energyDiscountPct)m.push(`party Energy costs −${e.energyDiscountPct}% for ${e.duration||5} turns`);
+  if(e.immuneTurns)m.push(`damage immunity for ${e.immuneTurns} turns`);
+  if(e.crimsonTransformation)m.push('Blood Overdrive transformation; Blood Exhaustion begins after the form ends');
+  if(e.cleanse)m.push(`cleanses ${e.cleanse} negative status effect${e.cleanse===1?'':'s'}`);
+  if(!e.isPassive&&Number(e.selfEnergyCostPct)>0)m.push(`${e.selfEnergyCostPct}% max Blood at cast`);else if(!e.isPassive&&Number(e.energyCost)>0)m.push(`${e.energyCost} Blood at Lv.1`);
+  if(e.rankReq)m.push(`${e.rankReq}-Rank`);
+  return m.length?`${base}${/[.!?][”\"]?$/.test(base)?'':'.'} Mechanics: ${m.join(' · ')}.`:base;
+}
+
 function rebuildMechanics(e) {
   const base = String(e.description || '').replace(/\s*Mechanics:\s[\s\S]*$/, '').replace(/\s+$/, '');
   const m = [];
@@ -812,15 +879,29 @@ function buildRoster(className, variant = null) {
           // Push #76: real lore, not a stub — class lore + what the move does.
           // Push #94: flavour is generated per skill (SkillFlavour) — the old
           // "is a signature <Class> technique" stamp read identically on 100+ skills.
-          description: undefined, _signature: true, _lore: cls.lore || null,
+          description: s.description || undefined, _signature: true, _lore: cls.lore || null,
           effect: s.desc ? `• ${fill(s.desc)}` : undefined,
-          energyCost: s.type === 'passive' ? 0 : 25,
-          cooldown: s.type === 'passive' ? 0 : 2,
+          energyCost: s.type === 'passive' ? 0 : (Number(s.energyCost) || 25),
+          energyCostLv5: Number(s.energyCostLv5) || 0,
+          selfEnergyCostPct: Number(s.selfEnergyCostPct)||0,
+          damagePctLv5: Number(s.damagePctLv5) || 0,
+          cooldown: s.type === 'passive' ? 0 : (Number(s.cooldown) || 2),
+          unlockLevel: Number(s.unlockLevel) || null,
+          guideIndex: Number(s.guideIndex) || null,
+          // Class files may carry a hand-written animation; it must survive the
+          // class-file → catalog conversion or combat falls back to "NAME! / The
+          // technique lands!" (the "animations only show the skill name" report).
+          animation: s.animation || (s._spec && s._spec.animation) || null,
+          singleTarget: !!s.singleTarget,
+          crimsonTransformation: !!s.crimsonTransformation,
+          formName: s.formName || null,
         });
       }
     }
   } catch (e) { /* ClassSystem optional */ }
 
+  // `raws.unshift` preserves legacy signature ordering; this guide is numbered and ordered, so restore its source order.
+  if (className === "Crimson Empress" && raws.length) raws.reverse();
   // De-duplicate, then pad/trim to exactly SKILLS_PER_CLASS.
   const uniq = new Set();
   raws = raws.filter(r => {
@@ -836,7 +917,9 @@ function buildRoster(className, variant = null) {
     const t = String(r && r.type || '').toLowerCase();
     return t === 'passive' || /•\s*passive|passive:/i.test(String(r && r.effect || ''));
   };
-  if (_revamp) {
+  if (className === 'Crimson Empress') {
+    // Guide numbering/order and explicit level gates are contractual.
+  } else if (_revamp) {
     // spec order is kept; only guarantee the Lv.5 slot is castable
     if (isPassiveRaw(raws[0])) { const j = raws.findIndex(r => !isPassiveRaw(r) && !r.rankReq); if (j > 0) { const t = raws[0]; raws[0] = raws[j]; raws[j] = t; } }
   } else raws = [...raws.filter(r => !isPassiveRaw(r)), ...raws.filter(isPassiveRaw)];
@@ -853,6 +936,10 @@ function buildRoster(className, variant = null) {
   const roster = raws.map((r, i) => {
     const e = normalise(className, { ...r, unlocksAtLevel: (i + 1) * UNLOCK_STEP }, i);
     if (r.rankReq) { e.rankReq = r.rankReq; e.unlocksAtLevel = null; }
+    if (r.unlockLevel) e.unlocksAtLevel = Math.max(1, Math.min(100, Number(r.unlockLevel) || 1));
+    if (r.guideIndex) e.guideIndex = Number(r.guideIndex);
+    if(className==='Crimson Empress') { try { require('./CrimsonEmpressSystem').applySkillContract(e,1); e.description=rebuildCrimsonMechanics(e); } catch(e) {} }
+    if (r.saiyanEffect === 'transformForm') { e.formName = r.formName || r.name; e.requiredLevel = Number(r.requiredLevel) || 1; e.unlocksAtLevel = e.requiredLevel; }
     if (r.scaleStat) e.scaleStat = r.scaleStat;
     if (r.emoji) e.emoji = r.emoji;
     if (r.revamp) { e.revamp = true; try { require('./RevampSkills').applyMechanics(e, r._spec || {}); } catch (err) {} try { shamanStatuses(e.className || className, e); } catch (err) {} if (r.displayEffect) e.effect = r.displayEffect;
@@ -860,6 +947,36 @@ function buildRoster(className, variant = null) {
       if (!e.isPassive && Number.isFinite(Number(r.energyCost))) e.energyCost = Math.max(0, Number(r.energyCost));
       try { const SMc = require('./Summons'); if (SMc.isSummonSkill(e)) { e.energyCost = SMc.costFor(e); e.summon = true; const sp = SMc.specFor(e); if (sp && sp.corpses) e.corpses = sp.corpses; } else if (SMc.isBurstSkill(e)) e.corpseBurst = true; } catch (err) {} // Push #103b: summoning drinks deep
       e.description = rebuildMechanics(e);
+      // The 31-entry Saiyan guide is a fixed contract; generic prose inference
+      // can invent unrelated buffs/heals/cleanses (e.g. from "charge" wording).
+      // Restore only mechanics explicitly present in the guide spec.
+      if (className === 'Saiyan Warrior' && r._spec) {
+        const sp=r._spec;
+        e.name=sp.name; e.type=String(sp.type||e.type).toLowerCase();
+        const _scene=String(sp.animation||'').split('\n').filter(Boolean)[0];
+        e.description=`${_scene||sp.emoji||'✨'} ${sp.text||sp.name}`;
+        e.animation=sp.animation||`${sp.name} — ki surges.`;
+        e.effect=r.displayEffect || sp.text || e.effect;
+        e.damagePct=Number(sp.damagePct)||0;
+        e.energyCost=Math.max(0,Number(sp.energyCost)||0);
+        e.rankReq=sp.rank||null;
+        e.statuses=Array.isArray(sp.statuses)?sp.statuses.map(x=>({...x})):[];
+        e.buffs=Array.isArray(sp.buffs)?sp.buffs.map(x=>({...x})):[];
+        e.debuffs=Array.isArray(sp.debuffs)?sp.debuffs.map(x=>({...x})):[];
+        e.selfDebuffs=Array.isArray(sp.selfDebuffs)?sp.selfDebuffs.map(x=>({...x})):[];
+        e.cleanse=sp.cleanse||false; e.immuneTurns=Number(sp.immuneTurns)||0;
+        e.counterPct=Number(sp.counterPct)||0; e.dynamicHpAtk=!!sp.dynamicHpAtk;
+        e.selfHpCostPct=Number(sp.selfHpCostPct)||0; e.selfDamageTakenPct=Number(sp.selfDamageTakenPct)||0;
+        e.duration=Number(sp.duration)||0; e.areaTarget=!!sp.areaTarget;
+        e.chargeTurns=Number(sp.chargeTurns)||0; e.chargeCCImmune=!!sp.chargeCCImmune;
+        e.executeBelowPct=Number(sp.executeBelowPct)||0; e.nonBossOnly=!!sp.nonBossOnly;
+        e.healingPct=Number(sp.healingPct)||0; e.lifestealPct=Number(sp.lifestealPct)||0;
+        if (sp.armorPen != null) e.armorPen=Number(sp.armorPen)||0;
+        e.saiyanEffect=sp.saiyanEffect||null; e.hits=Number(sp.hits)||null;
+        e.levelScaling=sp.levelScaling||null; e.formName=sp.formName||null;
+        e.requiredLevel=Number(sp.requiredLevel)||null;
+        e.shieldPct=Number(sp.shieldPct)||0; e.regen=sp.regen||null; e.reflectPct=Number(sp.reflectPct)||0;
+      }
     }
     return e;
   });
@@ -910,10 +1027,11 @@ function getRoster(player) {
 // /skills so nobody's upgraded skills silently get weaker).
 function levelBonus(skill) {
   const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, skill.level || 1));
-  // Push #103b: +12% effect per level; −1 turn cd every 2 levels.
-  // Push #103c (owner): energy cost COMPOUNDS ×1.75 per level — Lv1 ×1 · Lv2 ×1.75 · Lv3 ×3.06 · Lv4 ×5.36 · Lv5 ×9.38
-  // (a 25-energy skill costs ~235 at Lv5). Stronger casts drain real energy.
-  return { lv, dmgMult: 1 + (lv - 1) * 0.12, costReduction: 0, costMult: Math.pow(1.75, lv - 1), cdReduction: Math.floor((lv - 1) * 0.5), turnBonus: Math.floor((lv - 1) / 2) };
+  const compound = skill && skill.levelScaling === 'compound';
+  // Normal skills retain the global +12% per level. Saiyan's spec explicitly
+  // compounds both cost and potency ×1.75; its chances, durations and cooldowns stay fixed.
+  const mult = compound ? Math.pow(1.75, lv - 1) : 1 + (lv - 1) * 0.12;
+  return { lv, dmgMult: mult, costReduction: 0, costMult: Math.pow(1.75, lv - 1), cdReduction: compound ? 0 : Math.floor((lv - 1) * 0.5), turnBonus: compound ? 0 : Math.floor((lv - 1) / 2) };
 }
 
 const UTILITY_COST_MULT = 0.6; // Push #103f-3
@@ -937,7 +1055,8 @@ function ricochetPct(player) {
 }
 function isAoe(skill) {
   if (!skill) return false;
-  if (skill.aoe === true || skill.isAoe === true) return true;
+  if (skill.singleTarget === true) return false;
+  if (skill.aoe === true || skill.isAoe === true || skill.areaTarget === true) return true;
   const t = `${skill.effect || ''} ${skill.description || skill.desc || ''} ${skill.text || ''}`;
   if (!t.trim()) return false;
   const ty = String(skill.type || '').toLowerCase();
@@ -945,12 +1064,21 @@ function isAoe(skill) {
   return AOE_RE.test(t);
 }
 function aoeSpreadMult(extraTargets) { return Math.max(0.6, 1 - AOE_SPREAD_FALLOFF * Math.max(0, Number(extraTargets) || 0)); }
+function _discountedCost(c, caster) { // Absolute Imperial Authority & friends
+  if (!caster) return c;
+  try { const ed = Number(require('./UnifiedCombat').tempBuffPct(caster, 'energyDiscount')) || 0; if (ed) c = Math.max(1, Math.round(c * Math.max(0.1, 1 + ed / 100))); } catch (e) {}
+  return c;
+}
 function effectiveCost(skill, caster = null) {
+  if(skill && skill.className==='Crimson Empress' && Number(skill.selfEnergyCostPct)>0 && caster) return _discountedCost(Math.floor((Number(caster.stats?.maxEnergy)||0)*Number(skill.selfEnergyCostPct)/100), caster);
+  if (skill && skill.className === 'Crimson Empress' && skill.energyCostLv5 > 0) { const lv=Math.max(1,Math.min(MAX_SKILL_LEVEL,Number(skill.level)||1)); return _discountedCost(Math.round(Number(skill.energyCost||0) + (Number(skill.energyCostLv5)-Number(skill.energyCost||0))*(lv-1)/(MAX_SKILL_LEVEL-1)), caster); }
   const b = levelBonus(skill);
   let c = Math.max(5, Math.round((skill.energyCost || 0) * (b.costMult || 1)));
-  if (isAoe(skill)) c = Math.round(c * AOE_COST_MULT); // Push #103k: AoE costs more
-  // Push #103f-3: utility casts (buffs / debuffs with no stated damage %) cost 60% — Hex 195 → 117 at Lv5; damage skills unchanged.
-  { const _t = String(skill && skill.type || '').toLowerCase(); if ((_t === 'buff' || _t === 'debuff') && !skill.rankReq) c = Math.max(5, Math.round(c * UTILITY_COST_MULT)); }
+  if (isAoe(skill) && skill.levelScaling !== 'compound') c = Math.round(c * AOE_COST_MULT); // compound-spec costs are explicit
+  // Push #103f-3: utility casts (buffs / debuffs with no stated damage %) cost 60% for ordinary classes.
+  { const _t = String(skill && skill.type || '').toLowerCase(); if (skill.levelScaling !== 'compound' && (_t === 'buff' || _t === 'debuff') && !skill.rankReq) c = Math.max(5, Math.round(c * UTILITY_COST_MULT)); }
+  if (caster) { try { const _edb = Number(require('./UnifiedCombat').tempBuffPct(caster, 'energyDiscount')) || 0; if (_edb) c = Math.max(1, Math.round(c * Math.max(0.1, 1 + _edb / 100))); } catch (e) {} } // Crimson Empress: party energy discount
+  c = _discountedCost(c, caster); // Absolute Imperial Authority buff (any class)
   if (caster) { try { const cm = require('./ClassSnippets').costMult(caster); if (cm !== 1) c = Math.max(5, Math.round(c * cm)); } catch (e) {} } // Push #103b: Mage/Shaman/Bard aggressive energy scaling
   if (caster) { try { const ed = require('./JobSystem').mod(caster, 'energyDiscount'); if (ed) c = Math.max(5, Math.floor(c * (1 - ed / 100))); } catch (e) {} } // Push #95: Starforged
   // Push #88d: heals are a Healer's craft — every other class pays DOUBLE energy.
@@ -994,7 +1122,9 @@ function computeDamage(player, skill, opts = {}) {
   if (skill && skill.scaleStat === 'magic') base = Math.max(atk * 0.6, magic);
   else if (skill && skill.scaleStat === 'def') base = Math.max(atk * 0.6, Number(st.def || 0));
   else if (skill && skill.scaleStat === 'hybrid') base = Math.max(atk, magic, atk * 0.7 + magic * 0.5); // Push #103h: "N% hybrid/mixed damage" — best of ATK, Magic, or the blend
-  const pct = ((skill.damagePct || 100) / 100) * b.dmgMult;
+  let pct;
+  if(skill && skill.className==='Crimson Empress' && Number(skill.damagePctLv5)>0){const lv=Math.max(1,Math.min(MAX_SKILL_LEVEL,Number(skill.level)||1));const base=Number(skill.damagePct)||0;pct=(base+(Number(skill.damagePctLv5)-base)*(lv-1)/(MAX_SKILL_LEVEL-1))/100;}
+  else pct=((skill.damagePct||100)/100)*b.dmgMult;
   let dmg = base * pct + (skill.flatDamage || 0) * b.dmgMult;
   if (opts.crit) dmg = dmg * (1 + (Number(st.critDamage || 150) - 100) / 100);
   // Push #96h-z19: job-skill riders (elite / execute bonuses, armor pen)
@@ -1053,8 +1183,21 @@ function toPlayerSkill(player, entry) {
     buffs: entry.buffs,
     debuffs: entry.debuffs, selfDebuffs: entry.selfDebuffs || [],
     healingPct: entry.healingPct,
-    drainPct: entry.drainPct || 0, drainHealPct: entry.drainHealPct || 0, selfCostPct: entry.selfCostPct || 0, lifestealPct: entry.lifestealPct || 0,
+    drainPct: entry.drainPct || 0, drainHealPct: entry.drainHealPct || 0, selfCostPct: entry.selfCostPct || 0, lifestealPct: entry.lifestealPct || 0, periodicDrainPct: entry.periodicDrainPct || 0, periodicDrainTurns: entry.periodicDrainTurns || 0,
     isPassive: entry.isPassive,
+    levelScaling: entry.levelScaling || null,
+    saiyanEffect: entry.saiyanEffect || null,
+    energyCostLv5: entry.energyCostLv5 || 0,
+    damagePctLv5: entry.damagePctLv5 || 0,
+    selfEnergyCostPct: entry.selfEnergyCostPct || 0,
+    crimsonEffect: entry.crimsonEffect || null, crimsonContract: entry.crimsonContract || null, crimsonTransformation: !!entry.crimsonTransformation, formName: entry.formName || null, immunityPierce: !!entry.immunityPierce, healingReceivedDown: Number(entry.healingReceivedDown)||0,
+    crimsonEffect: entry.crimsonEffect || null,
+    crimsonContract: entry.crimsonContract || null,
+    hits: entry.hits || null,
+    formName: entry.formName || null,
+    requiredLevel: entry.requiredLevel || null,
+    counterPct: entry.counterPct || 0, dynamicHpAtk: !!entry.dynamicHpAtk, selfHpCostPct: entry.selfHpCostPct || 0, selfDamageTakenPct: entry.selfDamageTakenPct || 0,
+    areaTarget: !!entry.areaTarget, singleTarget: !!entry.singleTarget, chargeTurns: entry.chargeTurns || 0, chargeCCImmune: !!entry.chargeCCImmune, executeBelowPct: entry.executeBelowPct || 0, nonBossOnly: !!entry.nonBossOnly, immuneTurns: entry.immuneTurns || 0, cleanse: entry.cleanse || false,
   };
 }
 
@@ -1063,6 +1206,7 @@ function toPlayerSkill(player, entry) {
 // drop below the rank and the skill closes, climb back and it reopens).
 function isUnlockedFor(player, entry) {
   if (!player || !entry) return false;
+  if (entry.saiyanEffect === 'transformForm') return canonicalClassName(player) === 'Saiyan Warrior' && (Number(player.level) || 1) >= (Number(entry.requiredLevel) || 1);
   let SR = null; try { SR = require('./SkillRunes'); } catch (e) { return false; }
   if (!SR.isLearned(player, entry.name)) return false;
   if (entry.rankReq && !SR.rankMeets(player, entry.rankReq)) return false;
@@ -1176,7 +1320,7 @@ function syncPlayerSkills(player) {
           if (i >= 0) { arr.splice(i, 1); changed = true; }
         }
         if (!inLocked) { player.skills.locked.push(fresh); changed = true; }
-        else if (inLocked.effect !== fresh.effect || inLocked.description !== fresh.description) Object.assign(inLocked, fresh, { level: inLocked.level || 1 });
+        else if (inLocked.effect !== fresh.effect || inLocked.description !== fresh.description || Number(inLocked.unlocksAtLevel) !== Number(fresh.unlocksAtLevel)) Object.assign(inLocked, fresh, { level: inLocked.level || 1 });
       }
       continue;
     }
@@ -1196,7 +1340,7 @@ function syncPlayerSkills(player) {
         changed = true;
       } else if (holder.effect !== fresh.effect || holder.damagePct !== fresh.damagePct
               || holder.energyCost !== fresh.energyCost || holder.cooldown !== fresh.cooldown
-              || holder.description !== fresh.description || holder.type !== fresh.type // Push #94: new flavour / retyped support skills reach live hunters
+              || holder.description !== fresh.description || holder.unlocksAtLevel !== fresh.unlocksAtLevel || holder.type !== fresh.type // Push #94: new flavour / retyped support skills reach live hunters
               || !Array.isArray(holder.statuses) || JSON.stringify(holder.statuses) !== JSON.stringify(fresh.statuses) // Push #96h-k: contract changes reach live hunters
               || JSON.stringify(holder.buffs || []) !== JSON.stringify(fresh.buffs || []) || JSON.stringify(holder.debuffs || []) !== JSON.stringify(fresh.debuffs || [])) {
         Object.assign(holder, fresh, { level: holder.level || 1 });
@@ -1270,6 +1414,7 @@ function syncPlayerSkills(player) {
 function resolveSkill(player, query, opts = {}) {
   if (!player) return { ok: false, error: 'No player.' };
   const roster = getRoster(player);
+  if (canonicalClassName(player) === 'Crimson Empress') { try { query=require('./CrimsonEmpressSystem').canonicalSkillName(query); } catch(e) {} }
   if (!roster.length) {
     return { ok: false, error: '❌ You have no class yet — skills awaken with it. Check /class for your progress.' };
   }
@@ -1346,12 +1491,15 @@ function resolveSkill(player, query, opts = {}) {
 // Damage already scales via levelBonus().dmgMult; every buff / shield / regen /
 // damage-reduction / reflect / energy / heal promise now scales too:
 // ×1 → ×1.17 → ×1.33 → ×1.5 → ×1.67 (a 150% boost becomes 175% → 200% → 225% → 250%).
-function supportMult(level) { const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Number(level) || 1)); return 1 + (lv - 1) * 0.12; } // Push #103b: +12%/level
+function supportMult(level, entry = null) { const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Number(level) || 1)); return entry && entry.levelScaling === 'compound' ? Math.pow(1.75, lv - 1) : 1 + (lv - 1) * 0.12; } // custom skill scaling is explicit; all other classes stay +12%/level
 function scaleEntry(entry, level) {
   const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Number(level) || 1));
+  if (entry && entry.className === 'Crimson Empress' && entry.crimsonContract) {
+    try { return require('./CrimsonEmpressSystem').scaleCrimsonEntry(entry, lv); } catch (e) {}
+  }
   if (!entry || lv <= 1) return entry;
-  const m = supportMult(lv); const up = (v, cap) => Math.min(cap, Math.round((Number(v) || 0) * m));
-  const tb = Math.floor((lv - 1) / 2); // Push #103b: +1 turn every 2 levels
+  const m = supportMult(lv, entry); const up = (v, cap) => Math.min(cap, Math.round((Number(v) || 0) * m));
+  const tb = entry.levelScaling === 'compound' ? 0 : Math.floor((lv - 1) / 2); // Saiyan keeps specified durations
   const sb = (arr) => (arr || []).map(b => b && typeof b === 'object' ? { ...b, amount: Math.round((Number(b.amount) || 0) * m), duration: (Number(b.duration) || 2) + tb, turns: b.turns != null ? (Number(b.turns) || 2) + tb : b.turns } : b);
   const ss = (arr) => (arr || []).map(x => x && typeof x === 'object' ? { ...x, duration: (Number(x.duration) || 2) + tb } : x);
   const out = { ...entry, level: lv, _scaled: m,
@@ -1369,6 +1517,9 @@ function scaleEntry(entry, level) {
     drainHealPct: entry.drainHealPct ? up(entry.drainHealPct, 100) : entry.drainHealPct,
     lifestealPct: entry.lifestealPct ? up(entry.lifestealPct, 60) : entry.lifestealPct,
     immuneTurns: entry.immuneTurns ? entry.immuneTurns + (lv >= 5 ? 2 : lv >= 3 ? 1 : 0) : entry.immuneTurns,
+    counterPct: entry.counterPct ? up(entry.counterPct, 1000) : entry.counterPct,
+    selfHpCostPct: entry.selfHpCostPct ? up(entry.selfHpCostPct, 100) : entry.selfHpCostPct,
+    selfDamageTakenPct: entry.selfDamageTakenPct ? up(entry.selfDamageTakenPct, 100) : entry.selfDamageTakenPct,
   };
   out.effectScaled = scaledSummary(out);
   // Push #103g: the WORDS grow with the level too — the 📝 spec sentence and the Mechanics line are rewritten with the
@@ -1379,7 +1530,7 @@ function scaleEntry(entry, level) {
     const spec = scaleSpecText(baseSpec, lv, entry);
     if (spec) out.specText = spec;
     const withSpec = spec && /📝 /.test(desc) ? desc.replace(/📝 [^\n]*?(?=\s*Mechanics:|\n|$)/, `📝 ${spec}`) : desc;
-    out.description = rebuildMechanics({ ...out, damagePct: out.damagePct ? Math.round(out.damagePct * levelBonus({ level: lv }).dmgMult) : out.damagePct, description: withSpec });
+    out.description = rebuildMechanics({ ...out, damagePct: out.damagePct ? Math.round(out.damagePct * levelBonus({ level: lv, levelScaling: entry.levelScaling }).dmgMult) : out.damagePct, description: withSpec });
     if (out.displayEffect) out.displayEffect = String(out.displayEffect).replace(/• [^\n]*$/, spec ? `• ${spec}` : '$&');
   } catch (e) {}
   return out;
@@ -1388,12 +1539,13 @@ function scaleEntry(entry, level) {
 // shields / chance) grows ×supportMult (chance capped 100), "N turns" gains +1 per 2 levels.
 function scaleSpecText(text, level, entry) {
   const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Number(level) || 1)); if (lv <= 1 || !text) return text;
-  const m = supportMult(lv), dm = levelBonus({ level: lv }).dmgMult, tb = Math.floor((lv - 1) / 2);
+  const m = supportMult(lv, entry), dm = levelBonus({ level: lv, levelScaling: entry?.levelScaling }).dmgMult, tb = entry?.levelScaling === 'compound' ? 0 : Math.floor((lv - 1) / 2);
   let t = String(text);
   t = t.replace(/(\d+)%(\s+(?:of\s+)?(?:combined\s+)?(?:your\s+)?(?:ATK|Magic Power|DEF|attack|magic)\b[^.]*?\bdamage|\s+(?:ATK|Magic Power)\s+damage|\s+(?:physical|magic|true|bonus)\s+damage|\s+damage\b)/gi, (w, n, rest) => `${Math.round(parseInt(n, 10) * dm)}%${rest}`);
   t = t.replace(/(\d+)%\s+of\s+(?:combined\s+)?ATK\s*\+\s*Magic Power/gi, (w, n) => w.replace(/^\d+/, String(Math.round(parseInt(n, 10) * dm))));
   t = t.replace(/([+\-−])(\d+)%/g, (w, sign, n) => `${sign}${Math.min(sign === '+' ? 300 : 90, Math.round(parseInt(n, 10) * m))}%`);
-  t = t.replace(/(\d+)%\s+(chance|to inflict|crit)/gi, (w, n, rest) => `${Math.min(100, Math.round(parseInt(n, 10) * m))}% ${rest}`);
+  const chanceMult = entry && entry.levelScaling === 'compound' ? 1 : m;
+  t = t.replace(/(\d+)%\s+(chance|to inflict|crit)/gi, (w, n, rest) => `${Math.min(100, Math.round(parseInt(n, 10) * chanceMult))}% ${rest}`);
   t = t.replace(/(\d+)%\s+(max(?:imum)?\s+HP|HP|shield|energy|lifesteal|damage reduction|less damage|more damage|bonus)/gi, (w, n, rest) => `${Math.min(100, Math.round(parseInt(n, 10) * m))}% ${rest}`);
   if (tb > 0) t = t.replace(/(\d+)\s+(turns?|t)\b/gi, (w, n, u) => `${parseInt(n, 10) + tb} ${u}`);
   return t;
@@ -1403,7 +1555,7 @@ function scaledSummary(e) {
   if (!e) return [];
   const L = [];
   const lv = Number(e.level) || 1;
-  if (e.damagePct && !(['buff', 'heal', 'debuff', 'passive', 'support'].includes(String(e.type || '').toLowerCase()) && !/\d+%\s*(?:atk|attack|magic power)\b/i.test(String(e.effect || '')))) L.push(`💥 ${Math.round(e.damagePct * (1 + (lv - 1) * 0.12))}% ${e.scaleStat === 'magic' ? 'Magic Power' : e.scaleStat === 'def' ? 'DEF' : e.scaleStat === 'hybrid' ? 'hybrid (ATK/Magic)' : 'ATK'} damage`);
+  if (e.damagePct && !(['buff', 'heal', 'debuff', 'passive', 'support'].includes(String(e.type || '').toLowerCase()) && !/\d+%\s*(?:atk|attack|magic power)\b/i.test(String(e.effect || '')))) L.push(`💥 ${Math.round(e.damagePct * levelBonus(e).dmgMult)}% ${e.scaleStat === 'magic' ? 'Magic Power' : e.scaleStat === 'def' ? 'DEF' : e.scaleStat === 'hybrid' ? 'hybrid (ATK/Magic)' : 'ATK'} damage`);
   if (e.healingPct) L.push(`💚 Heals ${e.healingPct}% max HP`);
   if (e.drainPct) L.push(`🧛 Drains ${e.drainPct}% of target max HP${e.drainHealPct ? ` · recovers ${e.drainHealPct}%` : ''}`);
   if (e.lifestealPct && !(e.buffs || []).some(b => b && b.stat === 'lifesteal')) L.push(`🩸 Lifesteal ${e.lifestealPct}% of damage`);
@@ -1526,7 +1678,9 @@ function applyHpPercents(entry, caster, target, effMaxOf) {
     const before = caster.stats.hp || 0; caster.stats.hp = Math.max(1, before - pay); out.cost = before - caster.stats.hp;
     if (out.cost > 0) out.lines.push(`🩸 Paid ${out.cost} HP (${cost}% max HP)`);
   }
-  const drain = Number(entry.drainPct) || 0;
+  // Sanguine Harvest's drain is resolved by the combat engine (drain % of max HP, heal
+  // a % OF THE DRAIN) so it is not taken twice here.
+  const drain = entry.crimsonEffect === 'sanguineHarvest' ? 0 : (Number(entry.drainPct) || 0);
   if (drain > 0 && target && target.stats) {
     const tm = maxOf(target); const take = Math.floor(tm * drain / 100);
     const before = target.stats.hp || 0; target.stats.hp = Math.max(1, before - take); out.drained = before - target.stats.hp;

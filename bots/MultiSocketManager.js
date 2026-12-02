@@ -2607,6 +2607,25 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       }
     } catch (e) {}
 
+    // Resolve mentioned/replied-to players once at message ingress. This fixes
+    // all commands consuming contextInfo.mentionedJid / participant (including
+    // moderation and instance cleanup), rather than duplicating LID logic in
+    // individual command handlers.
+    try {
+      const PlayerKey = require('../rpg/utils/PlayerKey');
+      const normalizeContexts = (node, depth = 0) => {
+        if (!node || typeof node !== 'object' || depth > 7) return;
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'contextInfo' && value && typeof value === 'object') {
+            if (Array.isArray(value.mentionedJid)) value.mentionedJid = value.mentionedJid.map(j => PlayerKey.resolve(db, j) || j);
+            if (value.quotedMessage && value.participant) value.participant = PlayerKey.resolve(db, value.participant) || value.participant;
+          }
+          if (value && typeof value === 'object') normalizeContexts(value, depth + 1);
+        }
+      };
+      normalizeContexts(msg.message);
+    } catch (e) {}
+
     const config = readConfigCached();
     // Push #96h-m: `!xp` works exactly like `/xp`.
     if (/^!xp\b/i.test(messageText.trim())) messageText = config.prefix + messageText.trim().slice(1);

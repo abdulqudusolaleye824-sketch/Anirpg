@@ -101,8 +101,22 @@ function applyMoveBuffs(move, attacker, defender) {
   return notes;
 }
 
+function applyPeriodicEffects(attacker, defender) {
+  const lines=[];if(!attacker?.stats||!defender?.stats)return {drained:0,healed:0,lines};
+  const aura=Object.values(attacker.tempBuffs||{}).find(v=>v&&v.stat==='periodicDrain'&&(Number(v.duration)||0)>0);
+  if(!aura)return {drained:0,healed:0,lines};
+  const max=Math.max(1,Number(defender.stats.maxHp)||100),hp=Math.max(0,Number(defender.stats.hp)||0);
+  const drained=Math.min(Math.max(0,hp-1),Math.max(1,Math.floor(max*(Number(aura.amount)||0)/100)));
+  if(!drained)return {drained:0,healed:0,lines};
+  defender.stats.hp=Math.max(1,hp-drained);let mx=Number(attacker.stats.maxHp)||100;try{mx=require('./GearSystem').effectiveMaxHp(attacker)||mx;}catch(e){}
+  const before=Number(attacker.stats.hp)||0;attacker.stats.hp=Math.min(mx,before+drained);const healed=attacker.stats.hp-before;
+  lines.push(`🩸 ${attacker.name||'Blood Knight'}'s blood domain drains ${drained} HP from ${defender.name||'the enemy'}${healed?` and restores ${healed} HP`:''}.`);
+  return {drained,healed,lines};
+}
+
 // Unified damage calculation — uses Atk/Def/Speed/Crit/Accuracy + status
 function calcMoveDamage(attacker, defender, move) {
+  if (move && move.saiyanChargeOnly) return { damage: 0, missed: false, crit: false, effective: 'charging', capability: 0, synergyNotes: ['Genki Bomb charging'] };
   // move can be attack pattern or skill-like object
   // attacker/defender are player objects with stats
 
@@ -174,10 +188,11 @@ function calcMoveDamage(attacker, defender, move) {
   try { _tbAtk *= require('./Necromancy').ruinAtkMult(attacker); } catch (e) {} // Push #93: Curse of Ruin −70% ATK
   const _tbDef = 1 + tempBuffPct(defender, 'def') / 100;
   const _tbTaken = 1 + tempBuffPct(defender, 'damageTaken') / 100;
+  const _tbDamage = 1 + tempBuffPct(attacker,'damage')/100;
   // Fix (10-30, BUG-231): Magic Power buffs (Ancestral Avatar "Magic Power +50%") scale SKILL damage.
   if (move && move.isSkill) { try { const _mpB = tempBuffPct(attacker, 'magicPower'); if (_mpB) _tbAtk *= Math.max(0.1, 1 + _mpB / 100); } catch (e) {} }
-  const effectiveAtk = atkBase * atkMult * _passAtk * Math.max(0.1, _tbAtk);
-  const effectiveDef = (defBase * _passDef * Math.max(0, _tbDef)) / Math.max(0.1, defMult);
+  const effectiveAtk = atkBase * atkMult * _passAtk * Math.max(0.1, _tbAtk) * ((_pmA && _pmA.formAtk) || 1);
+  const effectiveDef = (defBase * _passDef * Math.max(0, _tbDef) * ((_pmD && _pmD.formDef) || 1)) / Math.max(0.1, defMult);
 
   // Status multipliers — single-sourced from StatusEffectManager (weakness
   // -75% ATK, fear -50% all stats, stun -50% speed, curse/enfeeble DEF cuts).
@@ -200,7 +215,8 @@ function calcMoveDamage(attacker, defender, move) {
   // at 70% — pattern/skill multipliers scale the hit, not the armour.
   const _atkRef = Math.max(1, finalAtk / Math.max(0.1, atkMult));
   const _mit = Math.min(0.70, finalDef / (finalDef + _atkRef));
-  let raw = finalAtk * (1 - _mit) * dmgMult * Math.max(0.1, _tbTaken);
+  let raw = finalAtk * (1 - _mit) * dmgMult * Math.max(0.1, _tbTaken) * Math.max(0.1,_tbDamage);
+  try { raw = Math.floor(raw * require('./SaiyanSystem').bossDamageMult(attacker, defender)); } catch (e) {}
   raw = Math.max(5, raw);
   // Move capability: max pre-variance, pre-crit potential. The effectiveness
   // tier compares dealt damage against this (very effective ≥ 80%).
@@ -215,8 +231,8 @@ function calcMoveDamage(attacker, defender, move) {
   if (critMult > 1.6) critChance += 0.05;
   if (critMult > 2.0) critChance += 0.07;
   // Speed difference adds crit chance slightly
-  const atkSpd = ((attacker.stats?.speed || 50) + _gearSpdA) * (atkMods.speedMod || 1);
-  const defSpd = ((defender.stats?.speed || 50) + _gearSpdD) * (defMods.speedMod || 1);
+  const atkSpd = ((attacker.stats?.speed || 50) + _gearSpdA) * (atkMods.speedMod || 1) * ((_pmA && _pmA.formSpeed) || 1);
+  const defSpd = ((defender.stats?.speed || 50) + _gearSpdD) * (defMods.speedMod || 1) * ((_pmD && _pmD.formSpeed) || 1);
   if (atkSpd > defSpd) critChance += 0.02;
 
   // Push #87: gear crit (vambrace etc.) + title crit were collected but never applied.
@@ -225,11 +241,13 @@ function calcMoveDamage(attacker, defender, move) {
   try { _tCrit = require('./TitleSystem').getEquippedBoost(attacker).crit || 0; } catch (e) {}
   try { _tCrit += require('./AuraSystem').AuraSystem.critPct(attacker); } catch (e) {} // Push #96f: aura title Crit%
   critChance += ((attacker.stats?.critChance || 0) + ((_pmA && _pmA.crit) || 0) + _gCrit + _tCrit + tempBuffPct(attacker, 'critChance') + tempBuffPct(attacker, 'crit')) / 100; // Push #96h-k: "+20% crit chance" buffs count
-  const isCrit = Math.random() < Math.min(0.75, critChance);
-  if (isCrit) {
-    // Push #87: ring critDmg adds on top of the move's crit multiplier (+X% → +X/100).
-    raw = Math.floor(raw * (critMult + _gCritDmg / 100));
-  }
+  let isCrit=false, hitBreakdown=null, crimsonFinalHitApplied=false;
+  const _critMultWithBonuses=critMult+(_gCritDmg+((_pmA&&_pmA.critDamage)||0)+tempBuffPct(attacker,'critDamage'))/100;
+  if(move&&move.crimsonEffect==='tripleStrike'&&Number(move.hits||move.crimsonContract?.hits)===3){
+    const n=3,whole=Math.floor(raw),each=Math.floor(whole/n),rem=whole-each*n,bonus=Number(move.crimsonContract?.finalHitBonus)||0;hitBreakdown=[];let total=0;
+    for(let i=0;i<n;i++){const base=each+(i<rem?1:0),crit=Math.random()<Math.min(0.75,critChance);let hit=crit?Math.floor(base*_critMultWithBonuses):base;if(i===n-1&&bonus>0){hit=Math.floor(hit*(1+bonus/100));crimsonFinalHitApplied=true;}hitBreakdown.push({damage:hit,crit});total+=hit;}
+    raw=total;isCrit=hitBreakdown.some(h=>h.crit);
+  }else{isCrit=Math.random()<Math.min(0.75,critChance);if(isCrit)raw=Math.floor(raw*_critMultWithBonuses);}
   // Push #74: WEAKEN on the defender → takes more damage; passive damage reduction.
   try {
     const _wk = weakenTakenMult(defender);
@@ -251,10 +269,11 @@ function calcMoveDamage(attacker, defender, move) {
     const BM = require('./BuffManager');
     if (raw > 0 && !_domainStrike && defender && defender.inventory && BM.hasShield(defender)) { BM.consumeShield(defender); synergyNotes = [...synergyNotes, `🛡️ *${defender.name || 'Target'}'s Shield Scroll* absorbed the whole hit (${raw} dmg → 0)`]; raw = 0; }
   } catch (e) {}
+  if (move && move.saiyanEffect === 'prideFinisher' && defender && defender.stats && !defender.isBoss && !defender.boss) { const mx=Number(defender.stats.maxHp)||100; if ((Number(defender.stats.hp)||0)/mx < (Number(move.executeBelowPct)||25)/100) raw=Math.max(raw,Number(defender.stats.hp)||0); }
   // Determine effectiveness for longer description
   const effectiveness = raw > 200 ? 'devastating' : raw > 120 ? 'powerful' : raw > 60 ? 'solid' : 'light';
 
-  return { damage: raw, missed: false, crit: isCrit, effective: effectiveness, capability, variance, atkMult, defMult, speedMult, critMult, accuracy: _hc.acc, hitChance: _hc.chance, synergyNotes, domainStrike: _domainStrike };
+  return { damage: raw, missed: false, crit: isCrit, hitBreakdown, crimsonFinalHitApplied, effective: effectiveness, capability, variance, atkMult, defMult, speedMult, critMult, accuracy: _hc.acc, hitChance: _hc.chance, synergyNotes, domainStrike: _domainStrike };
 }
 
 // Process status effect application
@@ -286,9 +305,11 @@ function hitCheck(attacker, defender, move, opts = {}) {
   if (!held && !(move && move.undodgeable)) { try { dodge = Math.min(opts.dodgeCap != null ? opts.dodgeCap : DODGE_CAP_VS_ACC, dodgeChance(attacker, defender, opts.pmD || null)); } catch (e) {} }
   // Push #96h-o: while YOUR domain stands, your moves cannot miss (owner only — not teammates).
   let domainSure = false; try { const DS = require('./DomainSystem'); domainSure = !!DS.isShielded(attacker); } catch (e) {}
+  let archerSure = false; try { archerSure = require('./ClassPower').baseClassName(attacker) === 'Archer'; } catch(e) {}
+  if (archerSure) { a.acc = 100; a.blind = false; dodge = 0; } // Archer's class contract: every shot always connects, including through blind/evasion.
   if (move && move.undodgeable && !a.blind) { a.acc = 100; dodge = 0; } // Push #103h (BUG-122): "ignores dodge / never misses" — only BLIND can still make it miss
   if (domainSure) { a.acc = 100; a.blind = false; dodge = 0; }
-  const hit = (held || domainSure) ? 100 : Math.max(5, Math.min(100, a.acc - dodge));
+  const hit = (held || domainSure || archerSure) ? 100 : Math.max(5, Math.min(100, a.acc - dodge));
   const roll = Math.random() * 100;
   const out = { hit: roll < hit, chance: Math.round(hit), acc: Math.round(a.acc), dodge: Math.round(dodge), blind: a.blind, held, domainSure };
   out.why = out.hit ? null : (a.blind ? (a.blindType === 'fear' ? `😱 FEAR — accuracy cut to ${Math.round(a.acc)}%` : `🌫️ BLIND — accuracy cut to ${Math.round(a.acc)}%`) : dodge > 0 && roll >= a.acc - dodge && roll < a.acc ? `💨 dodged (${Math.round(dodge)}% speed edge)` : `🎯 missed (${Math.round(a.acc)}% accuracy)`);
@@ -302,19 +323,22 @@ function dodgeChance(attacker, defender, pmD) {
     const ga = getEquippedBonuses(attacker) || {}; const gd = getEquippedBonuses(defender) || {};
     gearEvaD = gd.evasion || 0; gearSpdA = ga.speed || 0; gearSpdD = gd.speed || 0;
   } catch (e) {}
-  let am = { speedMod: 1 }, dm = { speedMod: 1 };
+  let am = { speedMod: 1 }, dm = { speedMod: 1 }, pmA = { speed: 0, formSpeed: 1 }, pmActualD=pmD||{speed:0,formSpeed:1};
   try { am = SEM.getStatModifiers(attacker); dm = SEM.getStatModifiers(defender); } catch (e) {}
-  const aSpd = ((attacker.stats?.speed || 50) + gearSpdA) * (am.speedMod || 1);
-  const dSpd = ((defender.stats?.speed || 50) + gearSpdD) * (dm.speedMod || 1);
+  try { pmA = require('./ClassPower').passiveMultipliers(attacker); if(!pmD)pmActualD=require('./ClassPower').passiveMultipliers(defender); } catch (e) {}
+  const aTemp=1+tempBuffPct(attacker,'speed')/100, dTemp=1+tempBuffPct(defender,'speed')/100;
+  const aSpd = ((attacker.stats?.speed || 50) + gearSpdA) * (am.speedMod || 1) * aTemp * (1+(pmA.speed||0)/100) * ((pmA.formSpeed)||1);
+  const dSpd = ((defender.stats?.speed || 50) + gearSpdD) * (dm.speedMod || 1) * dTemp * (pmActualD.formSpeed||1) * (1+(pmActualD.speed||0)/100);
   const edge = Math.max(-20, Math.min(20, (dSpd - aSpd) * 0.25));
-  let dodge = 3 + edge + gearEvaD + ((pmD && pmD.dodge) || 0) + (defender.stats?.evasion || 0) + (defender.stats?.dodge || 0);
+  let dodge = 3 + edge + gearEvaD + ((pmActualD && pmActualD.dodge) || 0) + (defender.stats?.evasion || 0) + (defender.stats?.dodge || 0);
+  if (pmActualD && pmActualD.formDodge) dodge = Math.max(dodge, pmActualD.formDodge);
   // Temporary dodge buffs (Evasive Step, Gale Ward …)
   try {
     const tb = defender.tempBuffs || {};
     for (const v of Object.values(tb)) { if (v && (v.stat === 'dodge' || v.stat === 'evasion') && v.duration > 0) dodge += Number(v.amount) || 0; }
     if (tb.dodge && tb.dodge.duration > 0) dodge += (Number(tb.dodge.bonus) || 0) * 100;
   } catch (e) {}
-  return Math.max(0, Math.min(45, dodge));
+  return Math.max(0, Math.min(Math.max(45, Number(pmActualD && pmActualD.formDodge) || 0), dodge));
 }
 
 // Push #74: WEAKEN / WEAKENED / ENFEEBLE = the target TAKES more damage.
@@ -335,6 +359,7 @@ function weakenTakenMult(entity) {
 function tryApplyEffect(attack, attacker, defender) {
   if (!attack.effect) return null;
   let chance = attack.effect.chance || 50;
+  try { const CE=require('./CrimsonEmpressSystem'), r=CE.statusResistance(defender,attack.effect.type); if(r.immune){defender._lastStatusBlock='Imperial Tenacity';return null;} if(r.resist)chance*=1-r.resist/100; } catch(e) {}
   // Push #95: Enchanter procs more; Brawler resists CC; Beast King ignores FEAR.
   try {
     const JS = require('./JobSystem');
@@ -378,7 +403,7 @@ function tryApplyEffect(attack, attacker, defender) {
   // Push #97: gear turn-reduction STACKS (three −1 pieces = −3) with no floor — a status cut to 0 turns never lands.
   if (_turnCut) { _dur = _dur - _turnCut; if (_dur <= 0) { defender._lastStatusBlock = `gear cut ${attack.effect.type} to 0 turns`; return null; } }
   try { const DS = require('./DomainSystem'); const d = DS.isShielded(defender); if (d) { defender._lastStatusBlock = `inside ${d.name} — immune to new status effects`; return null; } } catch (e) {} // Push #96g
-  const eff = { type: attack.effect.type, duration: _dur, sourceAttack: attack.id };
+  const eff = { type: attack.effect.type, duration: _dur, sourceAttack: attack.id, ...(Number(attack.effect.pctPerTurn)>0?{pctPerTurn:Number(attack.effect.pctPerTurn)}:{}), ...(attack.effect.crimsonDomain?{crimsonDomain:true}:{}), source:attack.effect.source||null };
   defender.statusEffects.push(eff);
   return eff;
 }
@@ -397,6 +422,9 @@ function reflectDamage(defender, attacker, dmg) {
 
 function tickStatuses(entity) {
   const logs = [];
+  // Crimson Empress: one "turn" ends here — Dominion's extra reduction and Crown's Reprisal
+  // are each once per turn, so the counter advances with the same tick that ages buffs.
+  try { const CEt = require('./CrimsonEmpressSystem'); if (CEt.isEmpress(entity)) CEt.beginTurn(entity); } catch (e) {}
   // Push #88w: Monster-class transformations count down per turn (and the
   // innate random Quarter form may surge) — one tick per combat turn, everywhere.
   try { if (entity && entity.stats && (entity.transform || entity.classBase || entity.class)) logs.push(...require('./Transformation').tick(entity)); } catch (e) {}
@@ -411,6 +439,15 @@ function tickStatuses(entity) {
         const before = entity.stats.hp || 0; entity.stats.hp = Math.min(max, before + Math.floor(v.amount));
         if (entity.stats.hp > before) logs.push(`🩸 ${entity.name || 'Hunter'} recovers +${entity.stats.hp - before} HP (${v.source || 'Blood Armor'})`);
         delete entity.tempBuffs[k]; continue;
+      }
+      if (v.stat === 'energyRegen' && entity.stats && Number(entity.stats.maxEnergy) > 0) {
+        const cap = Number(entity.stats.maxEnergy) || 0; const before = Number(entity.stats.energy) || 0;
+        entity.stats.energy = Math.min(cap, before + Math.floor(cap * (Number(v.amount) || 0) / 100));
+        if (entity.stats.energy > before) logs.push(`⚡ ${entity.name || 'Hunter'} +${entity.stats.energy - before} energy (${v.amount}% regen)`);
+      }
+      if (v.stat === 'exhaustAfter' && (Number(v.duration) || 0) <= 1) {
+        for (const st of (v.stats || [])) entity.tempBuffs[`bloodExhaustion:${st.stat}`] = { stat: st.stat, amount: Number(st.amount) || 0, duration: (Number(v.turns) || 4) + 1, source: 'Blood Exhaustion' };
+        logs.push(`🩸 Blood Exhaustion sets in for ${v.turns || 4} turns`);
       }
       if (k === 'regen' && v.pct > 0 && entity.stats && (entity.stats.hp || 0) > 0) {
         let max = entity.stats.maxHp || 100; try { max = require('./GearSystem').effectiveMaxHp(entity) || max; } catch (e) {}
@@ -434,7 +471,8 @@ function tickStatuses(entity) {
     const _dpct = e.pctPerTurn || _dd.pctPerTurn || 0;
     if (_dpct > 0) {
       if (entity.stats) {
-        const dmg = Math.floor((entity.stats.maxHp || 100) * _dpct);
+        let dmg = Math.floor((entity.stats.maxHp || 100) * _dpct); if(_dt==='bleed'&&e.crimsonDomain)dmg=Math.floor(dmg*1.35);
+        if((_dt==='bleed'||_dt==='burn')&&e.crimsonDomain){try{const _mk=require('./CrimsonEmpressSystem').markAmp(entity);if(_mk>0)dmg=Math.floor(dmg*(1+_mk/100));}catch(err){}}
         const _wasAlive = (entity.stats.hp || 0) > 0;
         entity.stats.hp = Math.max(0, (entity.stats.hp || 0) - dmg);
         const _dlabel = { bleed: '🩸 Bleeding', burn: '🔥 Burning', poison: '☠️ Poison', freeze: '❄️ Frozen' }[_dt] || `✨ ${_dd.name || e.type}`;
@@ -588,7 +626,65 @@ async function playTurn(sock, chatId, o) {
   // turn; War Cry powers this hit). Debuffs land only if the hit connects.
   let _buffNotes = [];
   try { if ((move.buffs || []).length || (move.selfDebuffs || []).length) _buffNotes = applyMoveBuffs({ ...move, debuffs: [] }, attacker, defender); } catch (e) {}
+  // Crimson Empress self-support that belongs to the move itself (Overdrive immunity,
+  // Crown of Ascension DR, Covenant heal-on-damage, Authority regen/discount).
+  try { if (attacker && (move.crimsonTransformation || move.immuneTurns || move.damageTakenPct || move.energyRegenPct || move.energyDiscountPct || move.healOnDamagePct || move.exhaustion)) _buffNotes = _buffNotes.concat(require('./CrimsonEmpressSystem').applySelfSupport(move, attacker)); } catch (e) {}
   const result = o.result || calcMoveDamage(attacker, defender, move);
+  if(result.damage>0&&move.crimsonEffect==='consumeBleed'&&Array.isArray(defender.statusEffects)){
+    try{const r=require('./CrimsonEmpressSystem').consumeBleed(defender,move);if(r.added){result.damage+=r.added;if(r.note)_buffNotes.push(r.note);}}catch(e){}
+  }
+  // Crimson Throne: the LAST of the three strikes lands harder (+50% Lv.1 → +100% Lv.5).
+  if(result.damage>0&&move.crimsonEffect==='tripleStrike'&&!result.crimsonFinalHitApplied){
+    try{const extra=require('./CrimsonEmpressSystem').finalHitBonus(move,result.damage);if(extra>0){result.damage+=extra;_buffNotes.push(`👑 The final strike of *${moveName}* lands for +${extra}.`);}}catch(e){}
+  }
+  // Imperial Mark: reapplication refreshes the window (never stacks) and amplifies Bleed/Burn.
+  if(move.crimsonEffect==='mark'){defender.tempBuffs=defender.tempBuffs||{};
+    try{const c=move.crimsonContract||{};const amp=Number(c.markAmp)||0;if(amp>0)defender.tempBuffs['crimsonMark']={stat:'crimsonMark',amount:amp,duration:Number(c.debuffs&&c.debuffs[0]&&c.debuffs[0].duration)||3,source:'Imperial Mark'};}catch(e){}
+  }
+  // Empress's Final Decree: up to 2/4 of the target's live buffs change hands, durations intact.
+  if(move.crimsonEffect==='stealBuffs'){
+    try{
+      const CE=require('./CrimsonEmpressSystem'),limit=Math.max(1,Number(move.crimsonContract?.buffLimit)||1);let got=CE.stealBuffs(attacker,defender,limit);
+      for(const ally of (o.allies||[])){if(got.length>=limit)break;if(!ally||ally===attacker||ally===defender||!ally.tempBuffs)continue;const more=CE.stealBuffs(attacker,ally,limit-got.length);if(more.length){got=got.concat(more);_buffNotes.push(`🤝 Final Decree also claims ${more.join(', ')} from ${ally.name||'an ally'}`);}}
+      if(got.length)_buffNotes.push(`👑 Final Decree seizes ${got.join(', ')} in total`);
+    }catch(e){}
+  }
+  // Sanguine Harvest: drain a share of the target's max HP, heal a share of the drain, restore Blood.
+  if(move.crimsonEffect==='sanguineHarvest'&&attacker.stats&&defender.stats){
+    try{
+      const c=move.crimsonContract||{};const mx=Number(defender.stats.maxHp)||0;
+      const drained=Math.max(0,Math.min(Number(defender.stats.hp)||0,Math.floor(mx*(Number(c.drainPct)||0)/100)));
+      if(drained>0){result.damage+=drained;const heal=Math.floor(drained*(Number(c.drainHealPct)||0)/100);let amx=Number(attacker.stats.maxHp)||100;try{amx=require('./GearSystem').effectiveMaxHp(attacker)||amx;}catch(e){}
+        const before=Number(attacker.stats.hp)||0;attacker.stats.hp=Math.min(amx,before+heal);_buffNotes.push(`🩸 Sanguine Harvest drains ${drained} HP; ${attacker.stats.hp-before} restored`);}
+    }catch(e){}
+  }
+  try {
+    const CE=require('./CrimsonEmpressSystem');
+    if(CE.isEmpress(attacker)&&result.damage>0&&move.isSkill){
+      if(CE.skillExecution(attacker,move,defender)){const hp=Number(defender.stats?.hp??defender.hp)||0;result.damage=hp;_buffNotes.push(`⚖️ Empress’s Judgment executes ${defender.name||'the non-boss enemy'} below 30% HP.`);}
+      else {const m=CE.bossJudgmentMult(attacker,defender);if(m>1){result.damage=Math.floor(result.damage*m);_buffNotes.push('⚖️ Empress’s Judgment: +20% damage to a boss below 15% HP.');}}
+    }
+  } catch(e) {}
+  if (result.damage > 0 && move.immunityPierce && defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) {
+    _buffNotes.push(`🌪️ *${moveName}* pierces damage immunity (the immunity itself remains).`);
+  } else if (result.damage > 0 && defender.tempBuffs && defender.tempBuffs.shield && defender.tempBuffs.shield.immune) {
+    const incoming=result.damage; result.damage=0; delete defender.tempBuffs.shield;
+    const pct=Number(defender.saiyanCounterPct)||200; delete defender.saiyanCounterPct; delete defender.saiyanCounterTurns;
+    let counter=Math.floor((Number(defender.stats?.atk)||0)*pct/100);
+    try { const pm=require('./ClassPower').passiveMultipliers(defender); counter=Math.floor(counter*(1+(pm.atk||0)/100)*(pm.formAtk||1)); } catch(e) {}
+    if(attacker.stats) attacker.stats.hp=Math.max(0,(Number(attacker.stats.hp)||0)-counter);
+    _buffNotes.push(`Instant Step evaded ${incoming} damage and countered for ${counter}.`);
+  }
+  // Crimson Empress defensive passives: one threshold reduction per combat action; lethal guard is raid-only.
+  try {
+    const CE=require('./CrimsonEmpressSystem'), CP=require('./ClassPower');
+    if(result.damage>0 && CE.isEmpress(defender)){
+      const pm=CP.passiveMultipliers(defender); const mx=Number(defender.stats?.maxHp)||100;
+      const _turnStamp=String(o.turn ?? defender.pvpBattle?.turn ?? (CE.raidState(defender).turn||0));
+      if(pm.crimsonDominion && result.damage>mx*.10){if(defender._crimsonDomTurn!==_turnStamp){result.damage=Math.floor(result.damage*.85);defender._crimsonDomTurn=_turnStamp;}}
+      if(defender.stats && Number(defender.stats.hp||0)-result.damage<=0 && pm.crimsonLastStand){if(CE.shouldLastStand(defender,true)){result.damage=Math.max(0,(Number(defender.stats.hp)||0)-1);_buffNotes.push('👑 The Empress’s Last Stand leaves her at 1 HP.');}}
+    }
+  } catch(e) {}
   let statusApplied = null;
   // Push #96: Brawler momentum counts in duels/dungeons too (resets on a miss); mark the target for pack bonuses.
   try { const JS = require('./JobSystem'); JS.noteHit(attacker, !result.missed && (result.damage || 0) > 0); if (result.dodged || (!result.missed && (result.damage || 0) > 0)) JS.noteStruck(defender); if (!result.missed && (result.damage || 0) > 0 && defender) defender.lastHitBy = attacker.jid || attacker.id || defender.lastHitBy; } catch (e) {}
@@ -598,10 +694,59 @@ async function playTurn(sock, chatId, o) {
     // Push #93: shields (Bone Wall …) really absorb now.
     try {
       if (result.preAbsorbed) { if (result.absorbedNote) _buffNotes.push(result.absorbedNote); }
-      else if (!result.domainStrike) { const NX = require('./Necromancy'); const _ab = NX.absorb(defender, result.damage); if (_ab.absorbed) { result.damage = _ab.dmg; result.absorbed = _ab.absorbed; _buffNotes.push(NX.shieldLine(_ab, defender.name || 'Target')); } }
+      // immunity-piercing strikes ignore the shield pool.
+      else if (!result.domainStrike && !move.immunityPierce) { const NX = require('./Necromancy'); const _ab = NX.absorb(defender, result.damage); if (_ab.absorbed) { result.damage = _ab.dmg; result.absorbed = _ab.absorbed; _buffNotes.push(NX.shieldLine(_ab, defender.name || 'Target')); } }
     } catch (e) {}
     const _defHpBefore = defender.stats ? (defender.stats.hp || 0) : result.damage;
-    if (defender.stats) defender.stats.hp = Math.max(0, (defender.stats.hp || 0) - result.damage);
+    let _ny=null; try { _ny=require('./SaiyanSystem').tryNeverYield(defender,result.damage); if(_ny){result.damage=_ny.damage;_buffNotes.push(`Never Yield: ${_ny.hp} HP; ATK +50%`);} } catch(e) {}
+    if(defender.stats&&!_ny&&Number(defender.stats.hp||0)>0&&Number(defender.stats.hp||0)-Number(result.damage||0)<=0&&!defender._undyingVigorUsed){try{const pm=require('./ClassPower').passiveMultipliers(defender);if(pm.surviveLethal){result.damage=Math.max(0,Number(defender.stats.hp||0)-1);defender._undyingVigorUsed=true;_buffNotes.push(`🧬 *UNDYING VIGOR!* ${defender.name||'Hunter'} survives at 1 HP (once this battle).`);}}catch(e){}}
+    if (defender.stats) {
+      defender.stats.hp = Math.max(0, (defender.stats.hp || 0) - result.damage);
+      // Crimson Covenant: allies heal a share of max HP when damaged, once per turn each.
+      try {
+        const _hod = Object.entries(defender.tempBuffs || {}).find(([k, v]) => v && v.stat === 'healOnDamage' && (Number(v.duration) || 0) > 0);
+        const _stamp = String(o.turn ?? defender.pvpBattle?.turn ?? defender._crimsonCombatAction ?? 0);
+        if (_hod && result.damage > 0 && Number(defender.stats.hp) > 0 && _hod[1].usedTurn !== _stamp) {
+          _hod[1].usedTurn = _stamp;
+          let _mx = Number(defender.stats.maxHp) || 100; try { _mx = require('./GearSystem').effectiveMaxHp(defender) || _mx; } catch (e) {}
+          let _hr = 1; try { _hr = require('./CrimsonEmpressSystem').healReceivedMult(defender); } catch (e) {}
+          const _b = Number(defender.stats.hp) || 0;
+          defender.stats.hp = Math.min(_mx, _b + Math.floor(_mx * (Number(_hod[1].amount) || 0) / 100 * _hr));
+          if (defender.stats.hp > _b) _buffNotes.push(`🤝 Crimson Covenant restores ${defender.stats.hp - _b} HP to ${defender.name || 'the ally'}`);
+        }
+      } catch (e) {}
+    }
+    // Crimson Empress: Royal Blood, one-way Reprisal, and kill-triggered domain effects.
+    try {
+      const CE=require('./CrimsonEmpressSystem'), CP=require('./ClassPower');
+      if(move.crimsonEffect==='sanguineHarvest'&&attacker.stats){const c=move.crimsonContract||{};const cap=CE.bloodCapacity(attacker,!!CE.raidState(attacker).domainActive);const old=Number(attacker.stats.energy)||0;attacker.stats.energy=Math.min(cap,old+Math.floor((Number(attacker.stats.maxEnergy)||0)*(Number(c.bloodRestore)||0)/100));if(attacker.stats.energy>old)_buffNotes.push(`🩸 Sanguine Harvest restores ${attacker.stats.energy-old} Blood`);}
+      if(CE.isEmpress(attacker)&&Number(attacker.level)>=30&&result.damage>0&&attacker.stats){
+        let mx=Number(attacker.stats.maxHp)||100;try{mx=require('./GearSystem').effectiveMaxHp(attacker)||mx;}catch(e){}
+        const heal=Math.floor(Math.min(result.damage,_defHpBefore)*.20),before=Number(attacker.stats.hp)||0;
+        attacker.stats.hp=Math.min(mx,before+heal);const excess=Math.max(0,before+heal-mx);
+        if(excess>0){attacker.tempBuffs=attacker.tempBuffs||{};const cap=Math.floor(mx*.20),old=attacker.tempBuffs.shield;const pool=Math.min(cap,Math.max(0,Number(old?.amount)||0)+excess);attacker.tempBuffs.shield={amount:pool,pct:1,duration:Math.max(2,Number(old?.duration)||0),source:'Royal Blood'};}
+        if(attacker.stats.hp>before)_buffNotes.push(`🩸 Royal Blood restores ${attacker.stats.hp-before} HP`);
+      }
+      if(CE.isEmpress(defender)&&Number(defender.level)>=100&&result.damage>0&&!move.isCounter&&CE.counterReady(defender)){
+        const def=Number(defender.stats?.def)||0;const back=Math.max(1,Math.floor(def));
+        if(attacker.stats)attacker.stats.hp=Math.max(0,(Number(attacker.stats.hp)||0)-back);else if(typeof attacker.hp==='number')attacker.hp=Math.max(0,attacker.hp-back);
+        _buffNotes.push(`👑 Crown’s Reprisal counters for ${back} DEF-based damage`);
+      }
+    } catch(e) {}
+    // Crimson Empress battle mechanics: Authority is raid-only; Blood Throne procs only for its active owner.
+    try {
+      const CE=require('./CrimsonEmpressSystem'), DS=require('./DomainSystem');
+      if(CE.isEmpress(attacker)){
+        const activeDomain=DS.isShielded(attacker);
+        // Authority is raid-only; Blood Extraction is active only inside this Empress's domain.
+        if(result.damage>0){const h=CE.recordCombatHit(attacker,defender,Math.min(result.damage,_defHpBefore),{inRaid:!!o.inRaid,raidId:o.raidId,domainActive:!!activeDomain});if(h.authority>0)_buffNotes.push(`👑 Authority +${h.authority} (${CE.raidState(attacker).authority}/90)`);if(h.blood>0)_buffNotes.push(`🩸 Blood Extraction +${h.blood} Blood`);}
+        if(activeDomain&&result.damage>0){CE.raidState(attacker).domainActive=true;const added=CE.applyAffliction(defender,type=>tryApplyEffect({id:'crimson-domain',effect:{type,chance:100,duration:3,pctPerTurn:.04,crimsonDomain:true,source:'Crimson Empress'}},attacker,defender));for(const st of defender.statusEffects||[])if(String(st.type).toLowerCase()==='bleed'&&st.duration>0)st.crimsonDomain=true;if(added.length)_buffNotes.push(`🩸 Crimson Affliction: ${added.join(' + ').toUpperCase()} (4% max HP/turn, 3 turns)`);}
+        if(_defHpBefore>0&&Number(defender.stats?.hp||0)<=0){const killedInDomain=!!activeDomain;const k=CE.recordKill(attacker,{inRaid:!!o.inRaid,inDomain:killedInDomain,maxHp:attacker.stats?.maxHp,domainTurns:activeDomain?.turnsLeft});if(k.atk||k.heal)_buffNotes.push(`👑 ${killedInDomain?'Crimson Execution':'Imperial Conquest'}: +${k.atk}% ATK${k.heal?`; restored ${k.heal} HP`:''}`);}
+      }
+    } catch(e) {}
+    if(defender.stats&&defender.stats.hp<=0){try{const SS=require('./SaiyanSystem');if(SS.isSaiyan(defender)&&defender.saiyanForm)SS.endForm(defender,{switching:true});}catch(e){}}
+    // PvP Zenkai: a Saiyan earns +1% ATK only for the current turn after actually taking a hit.
+    try { if (defender.pvpBattle && require('./SaiyanSystem').isSaiyan(defender) && Number(result.damage)>0) defender.saiyanPvpZenkaiTurn=Number(defender.pvpBattle.turn)||1; } catch(e) {}
     // Push #96h-z20: LIFESTEAL contract on the move (PvP / dungeon moves carry entry.lifestealPct) — paid on the HP that was actually there.
     try { if ((Number(move.lifestealPct) || 0) > 0 && !o.lifestealHandled) { const _ls = require('./SkillCatalog').applyLifesteal({ name: moveName, lifestealPct: move.lifestealPct }, attacker, Math.min(result.damage, _defHpBefore), (u) => { try { return require('./GearSystem').effectiveMaxHp(u); } catch (e) { return u.stats.maxHp; } }); if (_ls.line) _buffNotes.push(_ls.line); } } catch (e) {}
     // Fix (10-26, BUG-172/173/213): LIFESTEAL BUFFS (Crimson Immortality, Vampiric Overlord…) ride every strike while up.
@@ -614,14 +759,20 @@ async function playTurn(sock, chatId, o) {
         if (attacker.stats.hp > _b) _buffNotes.push(`🩸 ${attacker.name || 'Attacker'} drinks *${attacker.stats.hp - _b}* HP (${_lsb}% lifesteal) → ${attacker.stats.hp}/${_mx}`);
       }
     } catch (e) {}
+    try { const cost=require('./SaiyanSystem').chargeUltraEgoHit(attacker,Math.min(result.damage,_defHpBefore)); if(cost)_buffNotes.push(`Ultra Ego HP cost: ${cost}`); } catch(e) {}
     // Push #94: reflect — the defender's mirror sends part of the hit back.
     try { const _rf = reflectDamage(defender, attacker, result.damage); if (_rf) _buffNotes.push(_rf.line); } catch (e) {}
     try { statusApplied = tryApplyEffect(move, attacker, defender); } catch (e) { statusApplied = null; }
     // Push #76: skills can carry SEVERAL statuses (move.statuses) — roll each.
     try {
-      for (const st of (move.statuses || []).slice(move.effect ? 1 : 0)) {
+      const _skipFirstStatus = (move.effect && typeof move.effect === 'object' && move.effect.type) ? 1 : 0; // string effect text must not eat a status
+      for (const st of (move.statuses || []).slice(_skipFirstStatus)) {
         if (!st || !st.type) continue;
-        const got = tryApplyEffect({ id: 'skill', effect: { type: st.type, chance: st.chance ?? 60, duration: st.duration || 2 } }, attacker, defender);
+        if(move.crimsonEffect==='skillLock'&&(defender.isBoss||defender.boss||defender.isRaidBoss))continue;
+        if(st.bossImmune&&(defender.isBoss||defender.boss||defender.isRaidBoss))continue;
+        const _fx = { type: st.type, chance: st.chance ?? 60, duration: st.duration || 2 };
+        if (Number(st.pctPerTurn) > 0) _fx.pctPerTurn = Number(st.pctPerTurn); // Crimson Bloodstorm: 4%→8% max HP Bleed
+        const got = tryApplyEffect({ id: 'skill', effect: _fx }, attacker, defender);
         if (got && !statusApplied) statusApplied = got;
       }
       if ((move.debuffs || []).length) _buffNotes = _buffNotes.concat(applyMoveBuffs({ ...move, buffs: [], selfDebuffs: [] }, attacker, defender));
@@ -649,6 +800,11 @@ async function playTurn(sock, chatId, o) {
       // Push #88q: Pro low-durability warning / auto-mend for both sides.
       try { const _w = [].concat(Armory.lowDurabilityCheck(attacker), Armory.lowDurabilityCheck(defender)); if (_w.length) o._broke = (o._broke || []).concat(_w); } catch (e) {}
     } catch (e) {}
+  }
+  try { const _pe=applyPeriodicEffects(attacker,defender); if(_pe.lines.length)_buffNotes=_buffNotes.concat(_pe.lines); } catch(e) {}
+  if (!result.missed && result.damage <= 0 && move && (move.saiyanEffect === 'royalPresence' || (move.crimsonContract && (move.debuffs || []).length)) && (move.debuffs || []).length) {
+    // Support skills with no damage (Royal Blood Suppression, Scarlet Throne's Dominion…) still land their debuffs.
+    try { _buffNotes = _buffNotes.concat(applyMoveBuffs({ ...move, buffs: [], selfDebuffs: [] }, attacker, defender)); } catch(e) {}
   }
   const tier = effectivenessTier(result, !!statusApplied);
 
@@ -694,7 +850,7 @@ function noteDamageTaken(entity, dmg) {
   try { const c = entity && entity.tempBuffs && entity.tempBuffs.convert; if (!c || !(dmg > 0)) return 0; const amt = Math.floor(dmg * c.pct / 100); if (amt <= 0) return 0; const cur = entity.tempBuffs.convertHeal; entity.tempBuffs.convertHeal = { amount: (cur && cur.amount || 0) + amt, duration: 2, source: c.source || 'Blood Armor' }; return amt; } catch (e) { return 0; }
 }
 try { const _BL = require('./BotLane'); Object.defineProperty(hitCheck, 'last', { configurable: true, get() { return _BL.scratch().uc_hitLast; }, set(v) { _BL.scratch().uc_hitLast = v; } }); } catch (e) {} // Push #97: per-lane slot
-module.exports = { noteDamageTaken, accuracyOf, hitCheck, DODGE_CAP_VS_ACC,
+module.exports = { noteDamageTaken, accuracyOf, hitCheck, DODGE_CAP_VS_ACC, applyPeriodicEffects,
   tempBuffPct, applyMoveBuffs, reflectDamage,
   dodgeChance, weakenTakenMult,
   isPro,

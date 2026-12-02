@@ -929,6 +929,7 @@ module.exports = {
       } catch (e) {}
       if (_grCanAct.canAct) {
       let result;
+      let _combatAllies=[];
       let atkPattern = null;
       if (_statusKilled) {
         result = { damage: 0, isCrit: false, statusKill: true }; // Push #96h-w: no strike on a corpse
@@ -966,10 +967,12 @@ module.exports = {
         // Push #103b: corpse-burst skills eat REAL corpses (refused with no turn spent when the field is empty)
         let _burst = null;
         if (useSkill) { try { const SMb = require('../../rpg/utils/Summons'); const _pe = require('../../rpg/utils/SkillCatalog').resolveSkill(player, String(useSkill).replace(/@\S+/g, '').trim(), { allowLibrary: true }); if (_pe.ok && SMb.isBurstSkill(_pe.entry || _pe.skill)) { _burst = SMb.corpseBurst(player, _pe.entry || _pe.skill, gate); if (!_burst.ok) { GR.releaseCombatLock(gate.id); return sock.sendMessage(chatId, { text: `❌ ${_burst.error}` }, { quoted: msg }); } } } catch (e) { _burst = null; } }
-        try { GR.playerDamage.partyAllies = (gate.raid?.members || []).map(m => db.users[m.id] || Object.values(db.users || {}).find(x => x && x.jid && GR.GKM.normaliseJid(x.jid) === GR.GKM.normaliseJid(m.id))).filter(Boolean); } catch (e) { GR.playerDamage.partyAllies = []; } // Push #94: party buffs on hybrid strikes
+        try { _combatAllies=(gate.raid?.members || []).map(m => db.users[m.id] || Object.values(db.users || {}).find(x => x && x.jid && GR.GKM.normaliseJid(x.jid) === GR.GKM.normaliseJid(m.id))).filter(Boolean); GR.playerDamage.partyAllies = _combatAllies; } catch (e) { _combatAllies=[]; GR.playerDamage.partyAllies = []; } // Push #94: party buffs on hybrid strikes
         // Push #97 (BUG-012): the skill engine needs the beast's real HP to apply "% of target max HP" drains
         // (Crimson Blade & co.). Hand it a proxy carrying stats and write the drained HP back.
-        const _drainTgt = { name: target.name, statusEffects: target.statusEffects || [], stats: { hp: Number(target.hp) || 0, maxHp: Number(target.maxHp) || Number(target.hp) || 100 } };
+        const _floorAoeTargets=(gate.monsters||[]).filter(mm=>mm&&!mm.defeated&&(Number(mm.hp)||0)>0&&mm.floor===(gate.currentFloor||1));
+        const _highestAoeTarget=_floorAoeTargets.reduce((best,mm)=>!best||(Number(mm.hp)||0)>(Number(best.hp)||0)?mm:best,null);
+        const _drainTgt = { name: target.name, isBoss: !!target.isBoss, rank: target.rank || gate.rank, statusEffects: target.statusEffects || [], _crimsonHighestHpTarget:_highestAoeTarget===target, _crimsonHighestHpName:_highestAoeTarget?.name||null, stats: { hp: Number(target.hp) || 0, maxHp: Number(target.maxHp) || Number(target.hp) || 100 } };
         result = GR.playerDamage(player, useSkill, _drainTgt);
         if (_burst && _burst.used && result && !result.blocked) { result.damage = Math.max(1, Math.floor((result.damage || 0) * _burst.bonusMult)); result.burstLines = _burst.lines; }
         if (result && result.drained > 0) target.hp = Math.max(1, _drainTgt.stats.hp);
@@ -1018,8 +1021,8 @@ module.exports = {
       } else if (result.skillUsed) {
         const _sk = result.skillUsed;
         const _skFx = (_sk.effect && typeof _sk.effect === 'object' && _sk.effect.type) ? _sk.effect : null;
-        _gmMove = { name: _sk.name, description: (() => { try { return require('../../rpg/data/SkillLore').combatLine(_sk) || _sk.description; } catch (e) { return _sk.description; } })() || 'A class skill unleashed in the heat of battle.', cooldownMs: (_sk.cooldown || 3) * 1000, effect: _skFx, isSkill: true, statuses: result.statuses || [], buffs: result.buffs || [], debuffs: result.debuffs || [], selfDebuffs: result.selfDebuffs || [] };
-        _gmResult = { damage: result.damage, crit: !!result.isCrit, missed: !!result.missed, dodged: !!result.dodged, missWhy: result.missWhy || null };
+        _gmMove = { name: _sk.name, description: (() => { try { return require('../../rpg/data/SkillLore').combatLine(_sk) || _sk.description; } catch (e) { return _sk.description; } })() || 'A class skill unleashed in the heat of battle.', cooldownMs: (_sk.cooldown || 3) * 1000, effect: _skFx, isSkill: true, statuses: result.statuses || [], buffs: result.buffs || [], debuffs: result.debuffs || [], selfDebuffs: result.selfDebuffs || [], saiyanEffect: result.saiyanEffect || null, type: result.type || null, executeBelowPct: result.executeBelowPct || null, crimsonEffect:_sk.crimsonEffect||null, crimsonContract:_sk.crimsonContract||null, crimsonTransformation:!!_sk.crimsonTransformation, formName:_sk.formName||null, exhaustion:_sk.exhaustion||null, immuneTurns:_sk.immuneTurns||0, immunityPierce:!!_sk.immunityPierce };
+        _gmResult = { damage: result.damage, crit: !!result.isCrit, missed: !!result.missed, dodged: !!result.dodged, missWhy: result.missWhy || null, hitBreakdown:result.hitBreakdown||null, crimsonFinalHitApplied:!!result.crimsonFinalHitApplied };
       } else {
         _gmMove = { ...UCgFlow.basicStrike(), statuses: result.statuses || [] };
         _gmResult = { damage: result.damage, crit: !!result.isCrit, missed: !!result.missed, dodged: !!result.dodged, missWhy: result.missWhy || null };
@@ -1029,7 +1032,7 @@ module.exports = {
       const _hpBeforeHit = target.hp; // Push #96h-z20: overkill never heals more than the HP that was there
       if (!_statusKilled) await UCgFlow.playTurn(sock, chatId, {
         attacker: player, defender: monWrap, move: _gmMove, result: _gmResult,
-        tag: atkTitle, defenderBar: 'monster', gapMs: 600,
+        tag: atkTitle, defenderBar: 'monster', gapMs: 600, inRaid: true, raidId: (GR.raidInstanceId ? GR.raidInstanceId(gate) : gate.id), allies:_combatAllies,
       });
       target.hp = Math.max(0, monWrap.stats.hp);
       // Push #103j (BUG-130): AoE skills ("hits all enemies / every enemy / all monsters on the floor") strike EVERY other
@@ -1044,9 +1047,28 @@ module.exports = {
         if (_isAoe && !_fightingBoss) {
           const _fl = gate.currentFloor || 1; const _others = (gate.monsters || []).filter(mm => mm && mm !== target && !mm.defeated && (mm.hp || 0) > 0 && mm.floor === _fl && !(mm.elite && _fl >= gate.totalFloors));
           if (_others.length) {
-            const _spread = _SCa.aoeSpreadMult(_others.length); const _sd = Math.max(1, Math.floor(result.damage * _spread));
+            const _spread = _SCa.aoeSpreadMult(_others.length); const _baseAoeDamage = Number(result.crimsonBaseDamage)||result.damage; const _sd = Math.max(1, Math.floor(_baseAoeDamage * _spread)); const _highestBonus = Number(_su.crimsonContract?.highestHpBonus)||0;
             const _al = [`🌪️ *${_su.name}* sweeps the whole floor!${_spread < 1 ? ` _(spread over ${_others.length + 1} — ${Math.round(_spread * 100)}% to each)_` : ''}`]; let _splashKills = 0; const _killed = [];
-            for (const mm of _others) { const _b = mm.hp; mm.hp = Math.max(0, mm.hp - _sd); _al.push(`   • *${mm.name}* −${(_b - mm.hp).toLocaleString()} → ${mm.hp.toLocaleString()}/${(mm.maxHp || _b).toLocaleString()}${mm.hp <= 0 ? ' 💀' : ''}`); if (mm.hp <= 0) { mm.defeated = true; mm.killedBy = sender; _splashKills++; _killed.push(mm); } }
+            const _DSce = require('../../rpg/utils/DomainSystem'); const _CEce = require('../../rpg/utils/CrimsonEmpressSystem'); const _activeCeDomain = _DSce.isShielded(player); const _raidCeId = GR.raidInstanceId ? GR.raidInstanceId(gate) : gate.id;
+            for (const mm of _others) {
+              const _b = mm.hp; const _thisDamage = _highestBonus>0 && String(mm.name)===String(result.crimsonHighestHpName) ? Math.floor(_sd*(1+_highestBonus/100)) : _sd; mm.hp = Math.max(0, mm.hp - _thisDamage);
+              if (_activeCeDomain && String(player.classBase || player.class || '').toLowerCase() === 'crimson empress' && _sd > 0) {
+                const _hit = _CEce.recordCombatHit(player, mm, Math.min(_sd, _b), { inRaid: true, raidId: _raidCeId, domainActive: true });
+                if (_hit.blood) _al.push(`🩸 Blood Extraction +${_hit.blood} Blood`);
+                if (!Array.isArray(mm.statusEffects)) mm.statusEffects=[];
+                for (const _type of ['bleed','burn']) if (!mm.statusEffects.some(x=>x&&String(x.type).toLowerCase()===_type&&(Number(x.duration)||0)>0)) mm.statusEffects.push({type:_type,duration:3,pctPerTurn:.04,source:'Crimson Empress',crimsonDomain:true});
+              } else if (String(player.classBase || player.class || '').toLowerCase() === 'crimson empress' && _sd > 0) {
+                _CEce.recordCombatHit(player, mm, Math.min(_sd, _b), { inRaid: true, raidId: _raidCeId, domainActive: false });
+              }
+              _al.push(`   • *${mm.name}* −${(_b - mm.hp).toLocaleString()} → ${mm.hp.toLocaleString()}/${(mm.maxHp || _b).toLocaleString()}${mm.hp <= 0 ? ' 💀' : ''}`);
+              if (mm.hp <= 0) {
+                mm.defeated = true; mm.killedBy = sender; _splashKills++; _killed.push(mm);
+                if (String(player.classBase || player.class || '').toLowerCase() === 'crimson empress') {
+                  const _k = _CEce.recordKill(player,{inRaid:true,inDomain:!!_activeCeDomain,maxHp:player.stats?.maxHp,domainTurns:_activeCeDomain?.turnsLeft});
+                  if (_k.atk||_k.heal) _al.push(`👑 ${_activeCeDomain?'Crimson Execution':'Imperial Conquest'}: +${_k.atk}% ATK${_k.heal?`; restored ${_k.heal} HP`:''}`);
+                }
+              }
+            }
             if (_splashKills) {
               player._runKills = (player._runKills || 0) + _splashKills; gate.monstersKilled = (gate.monstersKilled || 0) + _splashKills;
               try { const _rm = (gate.raid?.members || []).find(m => m.id === sender); if (_rm) _rm.kills = (_rm.kills || 0) + _splashKills; } catch (e) {}
@@ -1131,6 +1153,16 @@ module.exports = {
         const killLines = [];
         if (_petLines.length) killLines.push(..._petLines); // Push #103b: summon/pet lines on the killing turn too
         target.defeated = true;
+        // Crimson Empress: a Blood/DoT death settles the same raid kill rewards as a direct finishing blow.
+        if (_statusKilled && String(player.classBase || player.class || '').toLowerCase() === 'crimson empress') {
+          try {
+            const _DSdot = require('../../rpg/utils/DomainSystem');
+            const _CEdot = require('../../rpg/utils/CrimsonEmpressSystem');
+            const _activeDotDomain = _DSdot.isShielded(player);
+            const _dk = _CEdot.recordKill(player,{inRaid:true,inDomain:!!_activeDotDomain,maxHp:player.stats?.maxHp,domainTurns:_activeDotDomain?.turnsLeft});
+            if (_dk.atk || _dk.heal) killLines.push(`👑 ${_activeDotDomain ? 'Crimson Execution' : 'Imperial Conquest'}: +${_dk.atk}% ATK${_dk.heal ? `; restored ${_dk.heal} HP` : ''}`);
+          } catch (e) {}
+        }
         player._runKills = (player._runKills || 0) + 1; // Push #88: Devourer 'Hunger' stacks
         gate.monstersKilled = (gate.monstersKilled || 0) + 1;
         if (!player.stats_history) player.stats_history = {};
@@ -1278,6 +1310,7 @@ module.exports = {
           result: { damage: dmgK, crit: !!(GR.monsterDamage.last && GR.monsterDamage.last.crit), missed: dmgK <= 0, dodged: dmgK <= 0, preAbsorbed: true, absorbedNote: (GR.monsterDamage.last && GR.monsterDamage.last.shieldLine) || null },
           tag: `💢 *MONSTER COUNTER-ATTACK*`, gapMs: 600,
         });
+        target.hp=Math.max(0,Number(monAtk.stats.hp)||0); // Instant Step counters mutate the UnifiedCombat attacker wrapper.
         // Push #88: passives that trigger on being hit (reflect / survive-lethal / regen).
         try { const _pl = GR.afterMonsterHit(_victim, target, dmgK); if (_pl.length) await sock.sendMessage(chatId, { text: _pl.join('\n') }); } catch (e) {}
         // Push #95: the move does what it says — Mana Drain drains energy, Life Drain heals the monster, Roars buff it.
@@ -1397,8 +1430,8 @@ module.exports = {
       if ((player.stats?.hp || 0) <= 0) { let _fl = []; try { _fl = GR.hunterFalls(gate, sender, player, db) || []; GR.saveGateState(db, gate); } catch (e) {} GR.releaseCombatLock(gate.id); saveDatabase(); return sock.sendMessage(chatId, { text: [`💀 *${player.name}* succumbs to their wounds before reaching the boss.`, ..._fl].join('\n') }, { quoted: msg }); }
       // Push #93: boss statuses (Curse of Ruin) count down one per hunter turn.
       try { if ((boss.statusEffects || []).length || (boss.tempBuffs && Object.keys(boss.tempBuffs).length)) { if (!boss.tempBuffs) boss.tempBuffs = {}; const _bt = { name: boss.name, statusEffects: (boss.statusEffects = boss.statusEffects || []), tempBuffs: boss.tempBuffs, stats: { hp: boss.hp, maxHp: boss.maxHp } }; const _bl = require('../../rpg/utils/UnifiedCombat').tickStatuses(_bt); /* Push #103k: boss kit buffs tick down too */ boss.hp = Math.max(0, _bt.stats.hp); if (_bl.some(l => /ruin wore off/.test(l))) await sock.sendMessage(chatId, { text: `✨ *Curse of Ruin* on *${boss.name}* has worn off.` }); } } catch (e) {}
-      try { GR.playerDamage.partyAllies = (gate.raid?.members || []).map(m => db.users[m.id] || Object.values(db.users || {}).find(x => x && x.jid && GR.GKM.normaliseJid(x.jid) === GR.GKM.normaliseJid(m.id))).filter(Boolean); } catch (e) { GR.playerDamage.partyAllies = []; } // Push #94
-      const _drainBoss = { name: boss.name, statusEffects: (boss.statusEffects = boss.statusEffects || []), stats: { hp: Number(boss.hp) || 0, maxHp: Number(boss.maxHp) || Number(boss.hp) || 100 } };
+      let _bossAllies=[]; try { _bossAllies=(gate.raid?.members || []).map(m => db.users[m.id] || Object.values(db.users || {}).find(x => x && x.jid && GR.GKM.normaliseJid(x.jid) === GR.GKM.normaliseJid(m.id))).filter(Boolean); GR.playerDamage.partyAllies = _bossAllies; } catch (e) { GR.playerDamage.partyAllies = []; } // Push #94
+      const _drainBoss = { name: boss.name, isBoss: true, rank: boss.rank || gate.rank, _crimsonHighestHpTarget:true, _crimsonHighestHpName:boss.name, statusEffects: (boss.statusEffects = boss.statusEffects || []), stats: { hp: Number(boss.hp) || 0, maxHp: Number(boss.maxHp) || Number(boss.hp) || 100 } };
       const result = GR.playerDamage(player, skillArg || null, _drainBoss); // Push #97 (BUG-012): drains land on the boss too
       if (result && result.drained > 0) boss.hp = Math.max(1, _drainBoss.stats.hp);
       if (_drainBoss.lastHitBy) boss.lastHitBy = _drainBoss.lastHitBy;
@@ -1423,15 +1456,15 @@ module.exports = {
       const UCgBoss = require('../../rpg/utils/UnifiedCombat');
       let _bMove;
       if (result.skillUsed) {
-        _bMove = { name: result.skillUsed.name, description: (() => { try { return require('../../rpg/data/SkillLore').combatLine(result.skillUsed) || result.skillUsed.description; } catch (e) { return result.skillUsed.description; } })() || 'A class skill unleashed on the boss.', cooldownMs: (result.skillUsed.cooldown || 3) * 1000, effect: null, statuses: (result.statuses || []).filter(st => st && st.type === 'ruin'), debuffs: result.debuffs || [], selfDebuffs: result.selfDebuffs || [] }; // Push #96h-k: stat debuffs land on bosses · Push #93: Curse of Ruin lands on bosses (other statuses stay boss-immune)
+        _bMove = { crimsonEffect:result.skillUsed.crimsonEffect||null, crimsonContract:result.skillUsed.crimsonContract||null, immunityPierce:!!result.skillUsed.immunityPierce, name: result.skillUsed.name, description: (() => { try { return require('../../rpg/data/SkillLore').combatLine(result.skillUsed) || result.skillUsed.description; } catch (e) { return result.skillUsed.description; } })() || 'A class skill unleashed on the boss.', cooldownMs: (result.skillUsed.cooldown || 3) * 1000, effect: null, statuses: (result.statuses || []).filter(st => st && st.type === 'ruin'), debuffs: result.debuffs || [], selfDebuffs: result.selfDebuffs || [] }; // Push #96h-k: stat debuffs land on bosses · Push #93: Curse of Ruin lands on bosses (other statuses stay boss-immune)
       } else {
         _bMove = UCgBoss.basicStrike();
       }
-      const bossWrap = { name: boss.name, stats: { hp: boss.hp, maxHp: boss.maxHp }, statusEffects: (boss.statusEffects = boss.statusEffects || []) }; // Push #93: skill statuses (Curse of Ruin) land on the boss
+      const bossWrap = { name: boss.name, isBoss:true, stats: { hp: boss.hp, maxHp: boss.maxHp }, statusEffects: (boss.statusEffects = boss.statusEffects || []) }; // Push #93: skill statuses (Curse of Ruin) land on the boss
       await UCgBoss.playTurn(sock, chatId, {
         attacker: player, defender: bossWrap, move: _bMove,
-        result: { damage: result.damage, crit: !!result.isCrit, missed: false },
-        tag: `🏆 *BOSS BATTLE*\n💀 *${boss.name}*`, defenderBar: 'boss', gapMs: 600,
+        result: { damage: result.damage, crit: !!result.isCrit, missed: false, hitBreakdown:result.hitBreakdown||null, crimsonFinalHitApplied:!!result.crimsonFinalHitApplied },
+        tag: `🏆 *BOSS BATTLE*\n💀 *${boss.name}*`, defenderBar: 'boss', gapMs: 600, inRaid: true, raidId: gate.id, allies:_bossAllies,
       });
       const _bossHpBefore = boss.hp; boss.hp = Math.max(0, bossWrap.stats.hp);
 

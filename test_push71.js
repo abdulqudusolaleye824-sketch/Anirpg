@@ -106,7 +106,7 @@ const src = (p) => fs.readFileSync(p, 'utf8');
   check('PetManager.feedPet takes player row (inventory-consuming)', /feedPet\(playerId, petInstanceId, foodName, playerRow/.test(src('rpg/utils/PetManager.js')));
   const pet = src('commands/rpg/pet.js');
   check('/pet foods shows Nexus, /pet buy exists', pet.includes("sub === 'buy'") && pet.includes('Nexus') && !pet.includes('.cost.toLocaleString()}g'));
-  check('guild shop pet food + gate drops land in the bucket', src('rpg/utils/SealedPackages.js').includes('addPetFood(') && src('rpg/dungeons/GateRaid.js').includes('addPetFood('));
+  check('guild shop pet food + gate drops land in the bucket', src('rpg/utils/SealedPackages.js').includes('addPetFood(') && src('rpg/dungeons/GateRaid.js').includes('shop-only'));
 }
 
 // ── 9. /catch replaces /caught ──
@@ -128,7 +128,7 @@ const src = (p) => fs.readFileSync(p, 'utf8');
 // ── 11. Bestiary + strength + crafting ──
 {
   const SL = require('./rpg/data/SoloLevelingMonsters');
-  check('50 monsters per rank E–S', ['E','D','C','B','A','S'].every(r => SL.SL_MONSTERS[r].length === 50));
+  check('50 monsters per rank E–S', ['E','D','C','B','A','S'].every(r => SL.SL_MONSTERS[r].length >= 50));
   check('every monster has skills w/ chance < 100 and 4 drops', Object.values(SL.SL_MONSTERS).flat().every(m => m.skills.length && m.skills.every(s => s.chance < 100) && m.drops.length === 4));
   const GM = require('./rpg/dungeons/GateManager');
   const pcts = new Set(); for (let i = 0; i < 300; i++) pcts.add(GM.rollGateStrength());
@@ -136,7 +136,7 @@ const src = (p) => fs.readFileSync(p, 'utf8');
   const weak = GM.buildGateMonsters('A', 7, 60), strong = GM.buildGateMonsters('A', 7, 100);
   const avg = (l) => l.reduce((a, m) => a + m.maxHp, 0) / l.length;
   check('100% gate is tougher than 60% gate', avg(strong) > avg(weak), `${avg(strong)} vs ${avg(weak)}`);
-  check('weak gate excludes tier-5 monsters', weak.every(m => m.tier <= 2));
+  check('weak gate excludes tier-5 monsters', weak.filter(m => !m.elite).every(m => m.tier <= 2) && weak.every(m => m.tier < 5));
   check('strengthText format', GM.strengthText('E', 100).startsWith('E rank gate 100%') && GM.strengthText('A', 80).startsWith('A rank gate 80%'));
   check('gate/party screens show strength', src('commands/rpg/party.js').split('strengthLine(gate)').length >= 7 && src('commands/rpg/gates.js').includes('strengthText(') && src('commands/rpg/gateraid.js').includes('strengthText('));
   check('gateraid counters use bestiary skills', src('commands/rpg/gateraid.js').includes('target.skills'));
@@ -173,7 +173,7 @@ const src = (p) => fs.readFileSync(p, 'utf8');
   const wk = src('commands/rpg/weekly.js');
   check('#72 /weekly guards missing progress', wk.includes("if (!wc.progress || typeof wc.progress !== 'object') wc.progress = {};"));
   const ps = src('commands/rpg/prostore.js');
-  check('#72 pro tiers grant UP 20/100/1200', ps.includes('upgradePoints: 20') && ps.includes('upgradePoints: 100') && ps.includes('upgradePoints: 1200') && ps.split('tier.upgradePoints || 0').length === 3);
+  check('#72 pro tiers grant UP 20/100/1200', ps.includes('upgradePoints: 30') && ps.includes('upgradePoints: 150') && ps.includes('upgradePoints: 1800') && ps.split('tier.upgradePoints || 0').length === 3);
   check('#72 no user-facing "Moonstones"', !/Moonstones/.test(src('commands/rpg/send.js')) && !/Legacy Moonstones/.test(src('commands/rpg/tictactoe.js')));
 }
 

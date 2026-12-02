@@ -112,7 +112,7 @@ function getRegenRate(rank) {
 // no potion any more (energy potions scrapped), so this is the only way back:
 //   E 2/s · D 3/s · C 4/s · B 5/s · A 8/s · S 10/s
 // Push #103b ("harsher energy"): halved — E 1/s · D 1.5/s · C 2/s · B 2.5/s · A 4/s · S 5/s.
-function getEnergyRegenRate(rank) {
+function getEnergyRegenRate(rank, player) {
   const r = String(rank || 'E').toUpperCase().trim();
   switch (r) {
     case 'E': return 1;
@@ -134,7 +134,7 @@ const BATTLE_ENERGY_PER_10S = { E: 5, D: 7, C: 10, B: 12, A: 15, S: 30, SS: 30, 
 function battleEnergyRate(rank) { return BATTLE_ENERGY_PER_10S[String(rank || 'E').toUpperCase()] || 5; }
 function raidTurnEnergy(player, now = Date.now()) {
   if (!player || !player.stats) return 0;
-  const rate = battleEnergyRate(player.awakenRank);
+  const rate = battleEnergyRate(player.awakenRank) * (String(player.class && (typeof player.class==='object' ? (player.class.name||player.class.className) : player.class) || '').toLowerCase()==='saiyan warrior' ? 1.10 : 1);
   let last = Number(player._battleEnergyAt) || 0;
   // Push #103j (owner): a Domain Expansion pauses battle regen for 10 s — nothing accrues inside the pause.
   const pause = Number(player._battleEnergyPauseUntil) || 0;
@@ -168,8 +168,16 @@ const MAX_CATCHUP_SEC = Number(process.env.REGEN_CATCHUP_SEC || 6 * 3600);
 
 function markCombatAction(player) {
   if (!player || !player.stats) return;
-  player.lastRegenTime = Date.now();
-  player.lastEnergyRegenTime = Date.now();
+  const now = Date.now(); player.lastRegenTime = now; player.lastEnergyRegenTime = now;
+  // Saiyan form upkeep is charged once per combat action/turn, guarded against
+  // duplicate marks from nested engine paths in the same action.
+  try {
+    const SS = require('./SaiyanSystem');
+    if (SS.isSaiyan(player) && (player.saiyanForm || player.saiyanKaioTurns || player.saiyanCharging) && now - (Number(player._saiyanUpkeepAt) || 0) >= 1000) {
+      player._saiyanUpkeepAt = now;
+      player._saiyanLastUpkeep = SS.onCombatAction(player);
+    }
+  } catch (e) {}
 }
 
 /**
@@ -182,6 +190,7 @@ function endCombat(player, ms) {
   delete player._battleEnergyAt; delete player._battleEnergyFrac; // Push #103f: battle regen clock resets per fight
   delete player._reviveUsedFight; // Push #103k (BUG-158): revive-on-death passive is per fight
   try { require('./ClassPower').clearBloodDebt(player); } catch (e) {} // Push #96h-t: Blood Debt is paid when the fight ends
+  try { require('./SaiyanSystem').noteSurvivedFight(player); require('./SaiyanSystem').resetFight(player); } catch (e) {} // Saiyan progress / once-per-fight gates
   try { require('./Summons').clear(player); } catch (e) {} // Push #103b: summons/possession never outlive the fight
   try { require('./Transformation').clearFightUse(player); } catch (e) {} // Push #103b: one transformation per fight
   try { require('./ClassSnippets').clearFight(player); } catch (e) {} // Push #103b
@@ -199,12 +208,14 @@ function applyPassiveRegen(player, db) {
   // Active in battle -> no regen at all, and the clocks keep following `now`
   // so nothing accrues to be paid out when the fight ends.
   const battle = checkInBattle(player, db);
+  let _saiyanFormActive=false;
+  try { const SS=require('./SaiyanSystem'); if(SS.isSaiyan(player)&&player.saiyanForm){_saiyanFormActive=!!SS.tickFormKi(player,now).active;} } catch(e) {}
   if (battle) {
     player.lastRegenTime = now;
     player.lastEnergyRegenTime = now;
     // Push #103j (BUG-128/129): in-battle rank regen is CONTINUOUS — credited on every command, not only on strikes
     // (PvP keeps its own maths). The clock starts the moment the fight is detected.
-    if (battle.type !== 'pvp' && battle.type !== 'teampvp') { try { if (!player._battleEnergyAt) player._battleEnergyAt = now; else raidTurnEnergy(player, now); } catch (e) {} }
+    if (battle.type !== 'pvp' && battle.type !== 'teampvp') { try { if (!player._battleEnergyAt) player._battleEnergyAt = now; else if(!_saiyanFormActive) raidTurnEnergy(player, now); } catch (e) {} }
     // PvP recovers NOTHING instantly: the duel's own maths owns HP/energy and
     // rank regen only resumes after the post-combat lock below.
     return;
@@ -237,8 +248,8 @@ function applyPassiveRegen(player, db) {
   const enSec = Math.min(MAX_CATCHUP_SEC, Math.floor((now - player.lastEnergyRegenTime) / 1000));
   if (enSec >= 1) {
     const maxEn = player.stats.maxEnergy || 100;
-    if ((player.stats.energy || 0) < maxEn) {
-      player.stats.energy = Math.min(maxEn, (player.stats.energy || 0) + enSec * getEnergyRegenRate(rank));
+    if (!_saiyanFormActive && (player.stats.energy || 0) < maxEn) {
+      player.stats.energy = Math.min(maxEn, (player.stats.energy || 0) + enSec * getEnergyRegenRate(rank, player) * (String(player.class && (typeof player.class==='object' ? (player.class.name||player.class.className) : player.class) || '').toLowerCase()==='saiyan warrior' ? 1.10 : 1));
     }
     player.lastEnergyRegenTime += enSec * 1000;
   }

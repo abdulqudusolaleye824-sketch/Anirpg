@@ -168,8 +168,9 @@ module.exports = {
     { // Push #103f: Magic Power & Magic Resistance ALWAYS shown — the exact numbers the MP-vs-MR checks use.
       const MRs = require('../../rpg/utils/MagicResist');
       const baseMp = Number(player.stats.magicPower) || 0; let gearMp = baseMp; try { gearMp = require('../../rpg/utils/GearSystem').effectiveMagicPower(player); } catch (e) {}
-      const useMp = MRs.casterPower(player);
-      msg2 += `\n✨ MAGIC PWR: *${useMp}*${gearMp !== baseMp ? ` _(base ${baseMp} + gear ${gearMp - baseMp})_` : (useMp > gearMp ? ` _(force of ATK ${useMp} > trained ${gearMp})_` : '')}`;
+      let mpBuff=0;try{mpBuff=require('../../rpg/utils/UnifiedCombat').tempBuffPct(player,'magicPower');}catch(e){}
+      const useMp = Math.max(MRs.casterPower(player),Math.floor(gearMp*(1+mpBuff/100)));
+      msg2 += `\n✨ MAGIC PWR: *${useMp}*${mpBuff?` _(base ${gearMp.toLocaleString()} + ${mpBuff}% active buff)_`:gearMp !== baseMp ? ` _(base ${baseMp} + gear ${gearMp - baseMp})_` : (useMp > gearMp ? ` _(force of ATK ${useMp} > trained ${gearMp})_` : '')}`;
       const baseMr = Number(player.stats.magicResist) || 0; const effMr = MRs.effective(player);
       msg2 += `\n🔰 MAGIC RES: *${effMr}*${effMr !== baseMr ? ` _(base ${baseMr} + buffs ${effMr - baseMr})_` : ''}`;
     }

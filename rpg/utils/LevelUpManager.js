@@ -6,6 +6,7 @@ const SkillDescriptions = require('./SkillDescriptions');
 const StatAllocationSystem = require('./StatAllocationSystem');
 const { getXpRequired, checkClassAssignment, getStatPointsOnLevelUp, AWAKENING_RANKS } = require('./SoloLevelingCore');
 const { AuraSystem } = require('./AuraSystem');
+const LEVEL_GAINS = Object.freeze({ hp: 500, atk: 25, def: 35, speed: 5, energy: 5 });
 
 class LevelUpManager {
   static checkAndApplyLevelUps(player, saveDatabase, sock, chatId) {
@@ -18,6 +19,7 @@ class LevelUpManager {
     const newSkills = [];
     const skillUnlockLevels = [];
     let totalUPAwarded = 0;
+    const actualLevelGains = { hp: 0, atk: 0, def: 0, energy: 0 };
     let classAssigned = null; // Track if a class was assigned this level-up
 
     while (true) {
@@ -26,49 +28,40 @@ class LevelUpManager {
 
       if (player.xp >= xpNeeded) {
         player.level++;
-        player.progressionStatsVersion = 2; // new-rate profile; prevents a later restart from retroactively crediting these levels twice
+        player.progressionStatsVersion = 3; // rebalanced-rate profile; prevents retroactive level credit
     
     // ── Unlock skills at certain levels ──────────────────────
     // Push #103b: levels no longer unlock skills directly — the level's RUNE STONE drops instead
     // (see unlockSkillForLevel → SkillRunes.onLevel) and the hunter learns it with /rune use.
         player.xp -= xpNeeded;
 
-        // Increase stats — write to BOTH stats and baseStats so that
-        // applyAllocationsToStats() (called by /upgrade) doesn't overwrite these gains.
-        // baseStats is the "floor" that allocations are added on top of.
-        if (!player.baseStats) {
-          player.baseStats = {
-            hp:         player.stats.maxHp    || 100,
-            atk:        player.stats.atk      || 10,
-            def:        player.stats.def      || 5,
-            magicPower: player.stats.magicPower || 0,
-            speed:      player.stats.speed    || 100,
-            critChance: player.stats.critChance || 0,
-            critDamage: player.stats.critDamage || 0,
-            lifesteal:  player.stats.lifesteal  || 0,
-            maxEnergy:  player.stats.maxEnergy  || 100
-          };
+        // ── Stats: ONE canonical gain table (StatScaling.LEVEL_GAINS) written to
+        //    the pure base, then rebuilt through the rank/class/allocation layers.
+        //    Every path (LevelUpManager, boot catch-up, PlayerManager) uses this,
+        //    so a level can never reduce a stat and ranks scale the same way.
+        let _lvlGains = null;
+        try {
+          _lvlGains = require('./StatScaling').applyLevelGains(player, 1);
+          if (_lvlGains && _lvlGains.before && _lvlGains.after) {
+            actualLevelGains.hp += (_lvlGains.after.maxHp || 0) - (_lvlGains.before.maxHp || 0);
+            actualLevelGains.atk += (_lvlGains.after.atk || 0) - (_lvlGains.before.atk || 0);
+            actualLevelGains.def += (_lvlGains.after.def || 0) - (_lvlGains.before.def || 0);
+            actualLevelGains.energy += (_lvlGains.after.maxEnergy || 0) - (_lvlGains.before.maxEnergy || 0);
+          }
         }
-
-        // ── Rank-based stat gains per level ──────────────────────
-        const rank = player.awakenRank || 'E';
-        const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8, SS:2.7 }[rank] || 1.0;
-        const hpGain     = Math.floor(20 * rankMult);
-        const atkGain    = Math.floor(6  * rankMult);
-        const defGain    = Math.floor(4  * rankMult);
-        const energyGain = Math.floor(10 * rankMult);
-
-        player.stats.maxHp     += hpGain;
-        player.stats.maxEnergy += energyGain;
-        player.stats.atk       += atkGain;
-        player.stats.def       += defGain;
-        player.stats.hp = Math.min(require('./GearSystem').effectiveMaxHp(player), player.stats.hp + hpGain);
-        player.stats.energy = Math.min(player.stats.maxEnergy, player.stats.energy + energyGain);
-
-        player.baseStats.hp        = (player.baseStats.hp        || 0) + hpGain;
-        player.baseStats.maxEnergy = (player.baseStats.maxEnergy  || 0) + energyGain;
-        player.baseStats.atk       = (player.baseStats.atk        || 0) + atkGain;
-        player.baseStats.def       = (player.baseStats.def        || 0) + defGain;
+        catch (e) {
+          // Safety fallback: the old fixed table, still written to both layers.
+          const G = { hp: 500, atk: 25, def: 35, speed: 5, energy: 5 };
+          player.stats.maxHp += G.hp; player.stats.maxEnergy += G.energy;
+          player.stats.atk += G.atk; player.stats.def += G.def;
+          player.stats.speed = (Number(player.stats.speed) || 0) + G.speed;
+          player.baseStats.hp = (Number(player.baseStats.hp) || 0) + G.hp;
+          player.baseStats.maxEnergy = (Number(player.baseStats.maxEnergy) || 0) + G.energy;
+          player.baseStats.atk = (Number(player.baseStats.atk) || 0) + G.atk;
+          player.baseStats.def = (Number(player.baseStats.def) || 0) + G.def;
+          player.baseStats.speed = (Number(player.baseStats.speed) || 0) + G.speed;
+          try { StatAllocationSystem.applyAllocationsToStats(player); } catch (e2) {}
+        }
         try { const MRs = require('./MagicResist'); const g = MRs.perLevelGain(player); player.stats.magicResist = (Number(player.stats.magicResist) || 0) + g; player.baseStats.magicResist = (Number(player.baseStats.magicResist) || 0) + g; MRs.grantBaseline(player); } catch (e) {} // Push #103f: MR grows every level
 
         try { if (player.statAllocations) StatAllocationSystem.applyAllocationsToStats(player); } catch (e) {} // Push #103h: rank power layer stays exact after every level
@@ -114,6 +107,8 @@ class LevelUpManager {
     }
 
     if (levelsGained > 0) {
+      // Recompute level-scaled quality bonuses against the new level and base stats.
+      try { require("./ClassPower").ensureClassBonuses(player); } catch(e) {}
       // Leveling up unlocks skills INSTANTLY — no extra tick, no "special"
       // event, and it works mid-raid/mid-game because this runs inside the
       // same synchronous call that just raised the level.
@@ -126,6 +121,9 @@ class LevelUpManager {
         }
       } catch (e) { console.warn('[SkillCatalog] post-level-up sync failed:', e.message); }
 
+      // Domain progression is state, not a chat notification: always apply the level gain,
+      // including background/async level-ups where no socket was supplied.
+      try { if (player.domain && player.domain.unlocked) { const before=Number(player.domain.level)||1; player.domain.level=Math.min(100,before+Math.max(1,levelsGained||1)); if(player.domain.level>before&&sock&&chatId) sock.sendMessage(chatId,{text:`🌌 *${player.name}*'s domain deepens — Domain Lv.${before} → *Lv.${player.domain.level}*.`}).catch(()=>{}); } } catch(e) {}
       if (saveDatabase) saveDatabase();
       console.log(`✨ ${player.name} leveled up ${levelsGained} time(s) to Level ${player.level}`);
       
@@ -135,14 +133,13 @@ class LevelUpManager {
       } catch(e) {}
       
       if (sock && chatId) {
-        this.sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId);
+        this.sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId, actualLevelGains);
         // Push #95: domain awakens at Lv.20 (DM for Pro, GC otherwise); new jobs become available every 5 levels.
         try { require('./DomainSystem').onLevelUp(player, sock, chatId); } catch (e) {}
         // Push #103b: every hunter level gained also raises the Domain +1 level; abnormalities' natural gift grows too.
         try {
           const CPl = require('./ClassPower');
           if (/^monster$/i.test(String(CPl.baseClassName(player) || ''))) CPl.ensureClassWeapon(player, false);
-          if (player.domain && player.domain.unlocked) { const before = player.domain.level || 1; player.domain.level = Math.min(100, before + Math.max(1, levelsGained || 1)); if (player.domain.level > before) sock.sendMessage(chatId, { text: `🌌 *${player.name}*'s domain deepens — Domain Lv.${before} → *Lv.${player.domain.level}*.` }).catch(() => {}); }
         } catch (e) {}
         try {
           const JS = require('./JobSystem');
@@ -671,14 +668,16 @@ class LevelUpManager {
   // ═══════════════════════════════════════════════════════════════
   // SEND LEVEL UP NOTIFICATION — Solo Leveling System style
   // ═══════════════════════════════════════════════════════════════
-  static async sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId) {
+  static async sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId, actualGains = null) {
     const rank = player.awakenRank || 'E';
     const rankData = AWAKENING_RANKS[rank];
-    const rankMult = { E:1.0, D:1.1, C:1.2, B:1.35, A:1.55, S:1.8, SS:2.7 }[rank] || 1.0;
-    const hpGain  = Math.floor(20 * rankMult) * levelsGained;
-    const atkGain = Math.floor(6  * rankMult) * levelsGained;
-    const defGain = Math.floor(4  * rankMult) * levelsGained;
-    const engGain = Math.floor(10 * rankMult) * levelsGained;
+    // Report the same canonical deltas that StatScaling actually applied; an
+    // old hard-coded rank table made the level-up screen disagree with /stats.
+    const g = actualGains || {};
+    const hpGain  = Number(g.hp) || 0;
+    const atkGain = Number(g.atk) || 0;
+    const defGain = Number(g.def) || 0;
+    const engGain = Number(g.energy) || 0;
 
     const lines = [
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
@@ -756,3 +755,4 @@ class LevelUpManager {
 }
 
 module.exports = LevelUpManager;
+module.exports.LEVEL_GAINS = LEVEL_GAINS;

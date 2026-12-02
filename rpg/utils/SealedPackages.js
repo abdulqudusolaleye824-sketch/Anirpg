@@ -117,7 +117,7 @@ function open(player, entry) {
       else if (k === 'xpBooster') { pushSpecial({ name: 'XP Booster', type: 'Consumable', isXpBooster: true, charges: 3 }); lines.push('⭐ XP Booster (3 charges)'); }
       else if (k === 'goldMult') { pushSpecial({ name: 'Nexus Multiplier', type: 'Consumable', isNexusMult: true, charges: 3 }); lines.push('💠 Nexus Multiplier (3 charges)'); }
       else if (k === 'shieldScroll') { pushSpecial({ name: 'Shield Scroll', type: 'Consumable', isShieldScroll: true }); lines.push('🛡️ Shield Scroll'); }
-      else if (k === 'mightElixir') { pushSpecial({ name: 'Elixir of Might', type: 'Consumable', isMightElixir: true, charges: 5, atkBonus: 20 }); lines.push('⚗️ Elixir of Might (5 charges, +20 ATK)'); }
+      else if (k === 'mightElixir') { pushSpecial({ name: 'Elixir of Might', type: 'Consumable', isMightElixir: true, charges: 5, atkBonus: 5 }); lines.push('⚗️ Elixir of Might (5 charges, +5 ATK)'); }
       else { pushSpecial({ name: src.name || 'Consumable', type: 'Consumable', rarity: src.rarity || 'common' }); lines.push(`💊 ${src.name || 'Consumable'}`); }
       break;
     }
@@ -205,7 +205,7 @@ function open(player, entry) {
       const id = Number(src.bundleId) || 0;
       if (id === 1) { inv.healthPotions = (inv.healthPotions || 0) + 5; inv.lowerHealthPotions = (inv.lowerHealthPotions || 0) + 5; inv.reviveTokens = (inv.reviveTokens || 0) + 1; lines.push('🧪 5 Health Potions + 💫 1 Revive Token'); }
       else if (id === 2) { inv.healthPotions = (inv.healthPotions || 0) + 10; inv.lowerHealthPotions = (inv.lowerHealthPotions || 0) + 10; inv.reviveTokens = (inv.reviveTokens || 0) + 5; pushSpecial({ name: 'XP Booster', type: 'Consumable', isXpBooster: true, charges: 3 }); lines.push('🧪 10 Health Potions + 💫 5 Revives + ⭐ XP Booster'); }
-      else if (id === 3) { pushSpecial({ name: 'Elixir of Might', type: 'Consumable', isMightElixir: true, charges: 5, atkBonus: 20 }, { name: 'Shield Scroll', type: 'Consumable', isShieldScroll: true }, { name: 'Luck Potion', type: 'Consumable', isLuckPotion: true }); lines.push('⚗️ Elixir of Might + 🛡️ Shield Scroll + 🍀 Luck Potion'); }
+      else if (id === 3) { pushSpecial({ name: 'Elixir of Might', type: 'Consumable', isMightElixir: true, charges: 5, atkBonus: 5 }, { name: 'Shield Scroll', type: 'Consumable', isShieldScroll: true }, { name: 'Luck Potion', type: 'Consumable', isLuckPotion: true }); lines.push('⚗️ Elixir of Might + 🛡️ Shield Scroll + 🍀 Luck Potion'); }
       else { pushSpecial({ name: src.name || 'Bundle Item', type: 'Consumable' }); lines.push(`🎁 ${src.name || 'Bundle'} contents released`); }
       break;
     }

@@ -21,13 +21,15 @@ const LAG_WARN_MS = 1500;
 const LAG_THROTTLE_MS = 60_000;
 
 const counters = {
-  writes: 0,
+  writes: 0, // JSON recovery-mirror writes
+  sqliteWrites: 0,
   serializes: 0,
   coalescedSaves: 0,
   savesRequested: 0,
   lagMs: 0,
   maxLagMs: 0,
   lastSerializeMs: 0,
+  lastSQLiteWriteMs: 0,
   lastWriteMs: 0,
   startedAt: Date.now(),
 };
@@ -56,7 +58,7 @@ function snapshot() {
   return {
     ...counters,
     uptimeSec: Math.round((Date.now() - counters.startedAt) / 1000),
-    savesPerWrite: counters.writes ? +(counters.savesRequested / counters.writes).toFixed(1) : 0,
+    savesPerWrite: counters.sqliteWrites ? +(counters.savesRequested / counters.sqliteWrites).toFixed(1) : 0,
   };
 }
 
@@ -65,9 +67,9 @@ function format() {
   return [
     `⏱️ *PERFORMANCE*`,
     `  🐌 loop lag now: *${s.lagMs}ms* · worst: *${s.maxLagMs}ms*`,
-    `  🧮 serialize cost: *${s.lastSerializeMs}ms* · mirror write: *${s.lastWriteMs}ms*`,
-    `  💾 writes: *${s.writes}* · serializes: *${s.serializes}* · saves merged: *${s.coalescedSaves}*`,
-    `  📊 saveDatabase() calls per actual write: *${s.savesPerWrite}* (higher = the coalescer is doing its job)`,
+    `  🧮 SQLite save: *${s.lastSQLiteWriteMs}ms* · JSON serialize: *${s.lastSerializeMs}ms* · mirror I/O: *${s.lastWriteMs}ms*`,
+    `  💾 SQLite commits: *${s.sqliteWrites}* · JSON mirror writes: *${s.writes}* · serializes: *${s.serializes}*`,
+    `  📊 saveDatabase() calls per SQLite commit: *${s.savesPerWrite}* (higher = the coalescer is doing its job)`,
   ].join('\n');
 }
 

@@ -1,3 +1,9 @@
+## 1.0.243 — Crimson Empress guide reconciliation (2026-09-16)
+- Reconciles Crimson Empress skill names, aliases, descriptions and guide-authored animations with the supplied guide.
+- Corrects class/domain stats and raid mechanics: Authority stages, Conquest/AoE/DoT kill counting, domain-only Blood Extraction, target rules, Energy support, Cataclysm, Onslaught and Final Decree.
+- Makes Last Stand one-use per raid or battle across combat paths; Blood Overdrive remains a six-turn transformation with the specified exhaustion.
+- Preserves systemic rank progression checks and the confirmed 15 Saiyan forms.
+
 ## 1.0.220 — Push #103k-d (2026-10-22) — beasts rolled at raid start
 - Gates no longer pre-roll their beasts at spawn/purchase. The floors are rolled the moment the raid starts (solo or party) with the same builder, then calibrated to the party as before. Stocked keyring gates shed their pre-rolled beasts at boot/sweep — about 6 MB off every save.
 

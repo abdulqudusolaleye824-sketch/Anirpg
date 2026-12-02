@@ -297,7 +297,7 @@ async function act(player, skillQuery, hooks = null) {
     if (built.pattern) { try { UC.setCooldown(player, built.pattern.id, built.pattern); } catch (e) {} }
     if (built.isSupport) {
       const e = built.entry;
-      if (e.type === 'heal' || (e.healingPct || 0) > 0) { const amt = Math.floor(_max(player) * ((e.healingPct || 20) / 100) * (SC.levelBonus(e).healMult || 1)); const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + amt); lines.push(`💚 *${e.name}* — +${player.stats.hp - b} HP → ${player.stats.hp}/${_max(player)}`); }
+      if (e.type === 'heal' || (e.healingPct || 0) > 0) { let _hr=1;try{_hr=require('./CrimsonEmpressSystem').healReceivedMult(player);}catch(err){} const amt = Math.floor(_max(player) * ((e.healingPct || 20) / 100) * (SC.levelBonus(e).healMult || 1) * _hr); const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + amt); lines.push(`💚 *${e.name}* — +${player.stats.hp - b} HP → ${player.stats.hp}/${_max(player)}`); }
       try { for (const n of UC.applyMoveBuffs({ name: e.name, buffs: e.buffs || [], debuffs: [], selfDebuffs: e.selfDebuffs || [] }, player, player)) lines.push(n); } catch (er) {}
       try { const sf = SC.applySupportFields(e, player, player, { name: player.name }); lines.push(...sf.lines); } catch (er) {}
       try { const TF = require('./Transformation'); if (TF.isTransformSkill(e)) { const tr = TF.cast(player, e); lines.push(...(tr.ok ? tr.lines : [`❌ ${tr.error}`])); } } catch (er) {}
@@ -324,7 +324,7 @@ async function act(player, skillQuery, hooks = null) {
         if (built.entry) {
           try { const hx = SC.applyHpPercents(built.entry, player, m, _max); lines.push(...(hx.lines || [])); } catch (e) {}
           try { const ls = SC.applyLifesteal(built.entry, player, Math.min(dmg, Math.max(0, _mHpBefore || dmg)), _max); if (ls.line) lines.push(ls.line); } catch (e) {}
-          try { const hp = Number(built.entry.healingPct) || 0; if (hp > 0 && built.entry.type !== 'heal') { const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + Math.floor(_max(player) * hp / 100)); if (player.stats.hp > b) lines.push(`💚 *${built.entry.name}* restores *${player.stats.hp - b}* HP → ${player.stats.hp}/${_max(player)}`); } } catch (e) {}
+          try { const hp = Number(built.entry.healingPct) || 0; if (hp > 0 && built.entry.type !== 'heal') { let _hr2 = 1; try { _hr2 = require('./CrimsonEmpressSystem').healReceivedMult(player); } catch (e) {} const b = player.stats.hp; player.stats.hp = Math.min(_max(player), b + Math.floor(_max(player) * hp / 100 * _hr2)); if (player.stats.hp > b) lines.push(`💚 *${built.entry.name}* restores *${player.stats.hp - b}* HP → ${player.stats.hp}/${_max(player)}`); } } catch (e) {}
         }
       }
     }
@@ -400,7 +400,7 @@ async function act(player, skillQuery, hooks = null) {
       try { dmg = Math.floor(dmg * (1 + UC.tempBuffPct(player, 'damageTaken') / 100) * UC.weakenTakenMult(player)); } catch (e) {}
       try { const NX = require('./Necromancy'); const ab = NX.absorb(player, dmg); if (ab.absorbed > 0) { dmg = ab.dmg; lines.push(NX.shieldLine(ab, player.name) || `🛡️ Absorbed ${ab.absorbed}`); } } catch (e) {}
       player.stats.hp = Math.max(0, player.stats.hp - dmg);
-      if (pm.surviveLethal && player.stats.hp <= 0 && (!player._lethalUsedAt || Date.now() - player._lethalUsedAt > 2 * 3600e3)) { player.stats.hp = 1; player._lethalUsedAt = Date.now(); lines.push(`🛡️ *Undying will!* You survive at 1 HP.`); }
+      if (pm.surviveLethal && player.stats.hp <= 0 && !player._undyingVigorUsed) { player.stats.hp = 1; player._undyingVigorUsed = true; lines.push(`🛡️ *Undying will!* You survive at 1 HP.`); }
       lines.push(`${m.emoji} ${m.name} ${abilityName ? `uses *${abilityName}*` : 'attacks'} — you take *${dmg}* → ${player.stats.hp}/${_max(player)}`);
       if (pm.reflect > 0 && dmg > 0) { const r = Math.max(1, Math.floor(dmg * pm.reflect / 100)); m.stats.hp = Math.max(0, m.stats.hp - r); lines.push(`🔁 Reflected *${r}*`); }
       try { if (dmg > 0) { const rf = UC.reflectDamage(player, m, dmg); if (rf && rf.back > 0) lines.push(rf.line); } } catch (e) {}

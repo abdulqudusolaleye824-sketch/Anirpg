@@ -2,49 +2,50 @@
 // STAT ALLOCATION SYSTEM - Balanced Progression
 // ═══════════════════════════════════════════════════════════════
 
-// Push #103f: every UP source DOUBLED (level-up 10, raid boss 50…) and allocation caps raised by 110%.
+// Linear upgrade economy: per-level allocation ceilings expand generously;
+// every saved or newly earned point keeps its full value up to that ceiling.
 const UP_REWARDS = {
-  dungeonClear: { easy: 6, medium: 10, hard: 16, nightmare: 24 },
-  bossDefeat: { miniBoss: 10, raidBoss: 50, legendaryBoss: 80 },
-  pvpWin: 8,
-  pvpRanked: 16,
-  levelUp: 10,
-  questComplete: { story: 6, side: 4, daily: 2, weekly: 10 },
-  achievement: 20
+  dungeonClear: { easy: 3, medium: 5, hard: 8, nightmare: 12 },
+  bossDefeat: { miniBoss: 5, raidBoss: 25, legendaryBoss: 40 },
+  pvpWin: 4,
+  pvpRanked: 8,
+  levelUp: 5,
+  questComplete: { story: 3, side: 2, daily: 1, weekly: 5 },
+  achievement: 10
 };
-const CAP_MULT = 2.1; // Push #103f: allocation thresholds +110%
+const CAP_MULT = 2.0; // restore a generous linear per-level ceiling; no hidden allocation value nerf
 
 // 10-26 (owner): per-point values ×2.5 (HP 10→25, ATK/DEF 2→5, MAGIC/MR 3→7, SPD 1→2) to match the rank ladder;
 // HP/ATK/DEF/MAGIC points also ride the awakening-rank multiplier (Push #103j).
 const STAT_CONFIG = {
   hp: {
     name: 'HP', emoji: '❤️', description: 'Maximum Health Points',
-    costPerPoint: 1, valuePerPoint: 25, baseMax: 50,
+    costPerPoint: 1, valuePerPoint: 12, baseMax: 50,
     recommended: 'Tank, Paladin'
   },
   atk: {
     name: 'ATK', emoji: '⚔️', description: 'Physical Attack Power',
-    costPerPoint: 1, valuePerPoint: 5, baseMax: 40,
+    costPerPoint: 1, valuePerPoint: 2, baseMax: 40,
     recommended: 'Warrior, Berserker, Assassin'
   },
   def: {
     name: 'DEF', emoji: '🛡️', description: 'Physical Defense',
-    costPerPoint: 1, valuePerPoint: 5, baseMax: 40,
+    costPerPoint: 1, valuePerPoint: 2, baseMax: 40,
     recommended: 'Paladin, Warrior'
   },
   magicPower: {
     name: 'MAGIC', emoji: '✨', description: 'Magic Attack Power',
-    costPerPoint: 1, valuePerPoint: 7, baseMax: 30,
+    costPerPoint: 1, valuePerPoint: 3, baseMax: 30,
     recommended: 'Mage, Necromancer'
   },
   magicResist: { // Push #103b
     name: 'MAGIC RES', emoji: '🔰', description: 'Magic Resistance — resists statuses/debuffs when above the caster\'s Magic Power',
-    costPerPoint: 1, valuePerPoint: 7, baseMax: 30,
+    costPerPoint: 1, valuePerPoint: 3, baseMax: 30,
     recommended: 'Knight, Paladin, Druid, Monk'
   },
   speed: {
     name: 'SPEED', emoji: '💨', description: 'Attack Speed & Dodge',
-    costPerPoint: 2, valuePerPoint: 2, baseMax: 25,
+    costPerPoint: 2, valuePerPoint: 1, baseMax: 25,
     recommended: 'Assassin, Archer'
   },
   critChance: {
@@ -90,6 +91,13 @@ function getMaxAllocations(statName, level = 1) {
   if (!config) return 0;
   const scale = STAT_SCALE_FACTOR[statName] || 1;
   return Math.floor((config.baseMax + Math.floor(level * scale)) * CAP_MULT);
+}
+
+// Allocations never lose value as a hunter approaches the cap. The cap limits
+// how many points can be invested; it does not silently discount the points
+// already earned. This keeps /upgrade, stat cards and recomputation identical.
+function effectiveAllocationPoints(statName, points, level = 1) {
+  return Math.max(0, Number(points) || 0);
 }
 
 function initializeStatAllocations(player) {
@@ -157,8 +165,10 @@ function allocateStat(player, statName, amount = 1) {
   player.upgradePoints -= totalCost;
   player.statAllocations[statName] = currentAllocations + amount;
   
-  let statIncrease = statConfig.valuePerPoint * amount;
-  try { const RP = require('./RankPower'); if (RP.STATS.includes(statName)) statIncrease = Math.round(statIncrease * RP.upMult(player)); } catch (e) {} // Push #103j (BUG-140): the card shows the real, rank-scaled gain
+  const oldEffective = effectiveAllocationPoints(statName, currentAllocations, player.level || 1);
+  const newEffective = effectiveAllocationPoints(statName, currentAllocations + amount, player.level || 1);
+  let statIncrease = Math.round((newEffective - oldEffective) * statConfig.valuePerPoint);
+  try { const RP = require('./RankPower'); if (RP.STATS.includes(statName)) statIncrease = Math.round(statIncrease * RP.upMult(player)); } catch (e) {}
   applyAllocationsToStats(player);
   
   return {
@@ -188,6 +198,30 @@ function applyAllocationsToStats(player) {
       maxEnergy: player.stats.maxEnergy || 100
     };
   }
+  // Every config stat must exist in the pure base before it is rebuilt — otherwise
+  // a stat that predates this record (magicResist, magicPower…) would be rebuilt
+  // as 0 and silently vanish. Seed any missing key from the live value, minus the
+  // layers that are re-added below.
+  {
+    const _BASE_KEY = { hp: 'hp', energy: 'maxEnergy' };
+    const _LIVE_KEY = { hp: 'maxHp', energy: 'maxEnergy' };
+    const _appliedB = (player.classBonusApplied && player.classBonusApplied.bonuses) || {};
+    let _rmB = 1, _umB = 1;
+    try { _rmB = require('./RankPower').mult(player) || 1; } catch (e) {}
+    try { _umB = require('./RankPower').upMult(player) || 1; } catch (e) {}
+    const _rankScaled = (k) => { try { return require('./RankPower').STATS.includes(k === 'energy' ? 'maxEnergy' : k); } catch (e) { return false; } };
+    for (const k of Object.keys(STAT_CONFIG)) {
+      const bk = _BASE_KEY[k] || k;
+      if (player.baseStats[bk] !== undefined && player.baseStats[bk] !== null) continue;
+      const lk = _LIVE_KEY[k] || k;
+      const allocB = effectiveAllocationPoints(k, Number(player.statAllocations[k]) || 0, player.level || 1) * (Number(STAT_CONFIG[k].valuePerPoint) || 0);
+      const bonusB = Number(_appliedB[bk] || _appliedB[k] || 0);
+      const scaled = _rankScaled(k);
+      const live = Number(player.stats[lk]) || 0;
+      const pure = scaled ? Math.round((live - allocB * _umB) / Math.max(1, _rmB)) : live - allocB;
+      player.baseStats[bk] = Math.max(0, Math.round(pure - bonusB));
+    }
+  }
   // Ensure existing baseStats has maxEnergy (for players created before this patch)
   if (!player.baseStats.maxEnergy) {
     // Only set if no energy has been allocated yet
@@ -197,18 +231,21 @@ function applyAllocationsToStats(player) {
     player.baseStats.maxEnergy = Math.max(1, (player.stats.maxEnergy || 100) - allocBonus);
   }
   
-  // Push #103h: awakening-rank power layer (E×1 … S×42.9) on base HP/ATK/DEF/Magic — see RankPower.js.
+  // Awakening-rank power layer on base HP/ATK/DEF/Magic — canonical ladder is in RankPower.js.
   const _hp0 = Number(player.stats.hp); // Fix (10-26): re-cap HP only AFTER an active transformation is re-laid (else the form's HP pool is lost)
   let _rm = 1; try { _rm = require('./RankPower').mult(player); } catch (e) { _rm = 1; }
   let _um = _rm; try { _um = require('./RankPower').upMult(player); } catch (e) { _um = _rm; } // 10-30: SS allocations +10%
   const _rk = (k, v) => (_rm !== 1 && require('./RankPower').STATS.includes(k)) ? Math.round(v * _rm) : v;
   const _rkAlloc = (k, base, bonus) => (require('./RankPower').STATS.includes(k)) ? Math.round(base * _rm + bonus * _um) : base + bonus; // base × rank, allocations × rank (SS +10%)
-  for (const k of ['hp', 'atk', 'def', 'magicPower']) if (player.statAllocations[k] == null) player.statAllocations[k] = 0; // every rank-scaled stat is recomputed
-  for (const [statName, allocations] of Object.entries(player.statAllocations)) {
+  for (const k of ['hp', 'atk', 'def', 'magicPower', 'energy']) if (player.statAllocations[k] == null) player.statAllocations[k] = 0; // every rank-scaled stat is recomputed
+  // Iterate the CONFIG (not the player's keys): a hunter whose record predates a
+  // stat still gets that stat rebuilt from its pure base instead of being skipped.
+  for (const statName of Object.keys(STAT_CONFIG)) {
     const config = STAT_CONFIG[statName];
     if (!config) continue;
+    const allocations = Number(player.statAllocations[statName]) || 0;
     
-    const bonus = allocations * config.valuePerPoint;
+    const bonus = effectiveAllocationPoints(statName, allocations, player.level || 1) * config.valuePerPoint;
     
     if (statName === 'hp') {
       player.stats.maxHp = _rkAlloc('hp', (player.baseStats.hp || 100), bonus); // Push #103j (BUG-140): allocated points ride the rank multiplier too
@@ -226,6 +263,9 @@ function applyAllocationsToStats(player) {
     }
   }
   try { if (player.transform && require('./Transformation').reapply(player) && Number.isFinite(_hp0)) { let cap = player.stats.maxHp; try { cap = require('./GearSystem').effectiveMaxHp(player); } catch (e) {} player.stats.hp = Math.min(_hp0, cap); } } catch (e) {} // Fix (10-26): keep an active form's bonus after a rebuild
+  // LAYER 5 (Saiyan): a form's ATK/DEF/SPD multiplier is physically on top of the
+  // rebuilt numbers. Re-lay it so a level-up / /upgrade / equip cannot eat it.
+  try { if (player.saiyanForm) require('./SaiyanSystem').reapplyFormStats(player); } catch (e) {}
 }
 
 const STAT_RESET_BASE = 200000, STAT_RESET_GROWTH = 1;
@@ -280,7 +320,8 @@ function getStatAllocationDisplay(player) {
   for (const [statName, config] of Object.entries(STAT_CONFIG)) {
     const maxAlloc = getMaxAllocations(statName, player.level || 1);
     const allocations = player.statAllocations[statName] || 0;
-    const totalBonus = allocations * config.valuePerPoint;
+    let _um = 1; try { const RP = require('./RankPower'); if (RP.STATS.includes(statName)) _um = RP.upMult(player); } catch (e) {}
+    const totalBonus = Math.round(effectiveAllocationPoints(statName, allocations, player.level || 1) * config.valuePerPoint * _um);
     const percentage = Math.floor((allocations / maxAlloc) * 100);
     
     display += `${config.emoji} ${config.name}\n`;
@@ -425,6 +466,7 @@ module.exports = { statResetFee, STAT_RESET_BASE, STAT_RESET_GROWTH,
   UP_REWARDS,
   STAT_CONFIG,
   getMaxAllocations,
+  effectiveAllocationPoints,
   initializeStatAllocations,
   awardUpgradePoints,
   allocateStat,
