@@ -73,7 +73,7 @@ function grantBaseline(p) {
   p.stats.magicResist = want; if (p.baseStats && typeof p.baseStats === 'object') p.baseStats.magicResist = Math.max(Number(p.baseStats.magicResist) || 0, want);
   return want - cur;
 }
-function perLevelGain(p) { return 2 + Math.max(0, ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS'].indexOf(rankOf(p)) - 1); }
+function perLevelGain(p) { return 2 * (2 + Math.max(0, ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS'].indexOf(rankOf(p)) - 1)); }
 /** Push #103f: how much of a mana/energy drain gets through — drains are halved flat, then MR shaves up to half of the rest. */
 function drainMult(target, caster) {
   const mr = effective(target); const mp = casterPower(caster);

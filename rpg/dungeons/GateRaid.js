@@ -679,16 +679,26 @@ function findOtherRaid(sender, gate) {
 }
 /** Push #103a (BUG-093): pull a hunter out of EVERY raid roster (used by /forceclear). Returns count. */
 function evictFromAllRaids(sender, db) {
-  const sNum = GKM.normaliseJid(sender); let n = 0; let all = {};
-  try { all = GateManager.activeGates || {}; } catch (e) {}
-  for (const g of Object.values(all)) {
+  const sNum = GKM.normaliseJid(sender); let n = 0;
+  const all = new Map();
+  // Include both live objects and persisted snapshots: after a restart, a red gate may exist only in db.activeGates.
+  try { for (const [id, g] of Object.entries(GateManager.activeGates || {})) if (g) all.set(id, g); } catch (e) {}
+  try { for (const [id, g] of Object.entries(db?.activeGates || {})) if (g && !all.has(id)) all.set(id, g); } catch (e) {}
+  const same = (a) => a === sender || (!!sNum && GKM.normaliseJid(a) === sNum);
+  for (const g of all.values()) {
     try {
       const r = g && g.raid; if (!r) continue;
-      const before = (r.members || []).length;
-      if (Array.isArray(r.members)) r.members = r.members.filter(x => !(x.id === sender || (sNum && GKM.normaliseJid(x.id) === sNum)));
-      if (Array.isArray(g.raiders)) g.raiders = g.raiders.filter(x => !(x === sender || (sNum && GKM.normaliseJid(x) === sNum)));
-      if (Array.isArray(r.fallen)) r.fallen = r.fallen.filter(x => x !== sNum && x !== sender);
-      if ((r.members || []).length !== before) { n++; if (r.leader === sender && r.members.length) r.leader = r.members[0].id; try { saveGateState(db, g); } catch (e) {} }
+      const before = (r.members || []).length + (g.raiders || []).length + (g.guildRaiders || []).length + (g.externalRaiders || []).length + (g.pendingApplicants || []).length + (r.pendingApplicants || []).length;
+      if (Array.isArray(r.members)) r.members = r.members.filter(x => !same(x?.id));
+      for (const k of ['raiders', 'guildRaiders', 'externalRaiders', 'pendingApplicants']) if (Array.isArray(g[k])) g[k] = g[k].filter(x => !same(typeof x === 'object' ? (x.id || x.jid) : x));
+      if (Array.isArray(r.fallen)) r.fallen = r.fallen.filter(x => !same(x));
+      if (Array.isArray(r.pendingApplicants)) r.pendingApplicants = r.pendingApplicants.filter(x => !same(typeof x === 'object' ? (x.id || x.jid) : x));
+      const after = (r.members || []).length + (g.raiders || []).length + (g.guildRaiders || []).length + (g.externalRaiders || []).length + (g.pendingApplicants || []).length + (r.pendingApplicants || []).length;
+      if (after !== before) {
+        n++;
+        if (same(r.leader)) r.leader = r.members?.[0]?.id || null;
+        saveGateState(db, g);
+      }
     } catch (e) {}
   }
   return n;
@@ -1644,6 +1654,38 @@ function monsterKilledBy(gate, monster, sender, db) {
   return lines;
 }
 
+// Cap bonus-adjusted affiliate/contract shares at the actual loot pool; aura bonuses must not mint loot.
+function _boundedPayouts(payouts, scale, nexus, crystals, auraFor = () => 1) {
+  const poolNexus = Math.max(0, Math.floor(Number(nexus) || 0));
+  const poolCrystals = Math.max(0, Math.floor(Number(crystals) || 0));
+  const safeScale = Number.isFinite(Number(scale)) ? Math.max(0, Number(scale)) : 1;
+  const parts = Object.entries(payouts || {}).map(([jid, p]) => {
+    let aura = 1; try { aura = Number(auraFor(jid)); } catch (e) {}
+    if (!Number.isFinite(aura) || aura <= 0) aura = 1;
+    return {
+      jid,
+      gold: Math.max(0, Math.floor((Number(p?.gold) || 0) * safeScale * aura)),
+      crystals: Math.max(0, Math.floor((Number(p?.crystals) || 0) * safeScale * aura)),
+    };
+  });
+  const wantedNexus = parts.reduce((s, p) => s + p.gold, 0);
+  const wantedCrystals = parts.reduce((s, p) => s + p.crystals, 0);
+  const capNexus = wantedNexus > poolNexus && wantedNexus > 0 ? poolNexus / wantedNexus : 1;
+  const capCrystals = wantedCrystals > poolCrystals && wantedCrystals > 0 ? poolCrystals / wantedCrystals : 1;
+  let paidNexus = 0, paidCrystals = 0;
+  const cuts = {};
+  for (const part of parts) {
+    const gold = Math.min(poolNexus - paidNexus, Math.floor(part.gold * capNexus));
+    const mana = Math.min(poolCrystals - paidCrystals, Math.floor(part.crystals * capCrystals));
+    cuts[part.jid] = {
+      gold, crystals: mana,
+      percent: poolNexus > 0 ? Number((gold / poolNexus * 100).toFixed(1)) : (poolCrystals > 0 ? Number((mana / poolCrystals * 100).toFixed(1)) : 0),
+    };
+    paidNexus += gold; paidCrystals += mana;
+  }
+  return { cuts, nexus: poolNexus - paidNexus, crystals: poolCrystals - paidCrystals };
+}
+
 // ── On full clear (boss defeated) — distribute loot ─────────────
 function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
   const keepOpen = !!opts.keepOpen; // Push #96d: double dungeon — pay out floor 1 rewards but keep the gate alive
@@ -1672,12 +1714,13 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
   const participantIds = new Set(raiders.map(m => m.id));
   const guildName = keyData?.guildName;
 
+  const _safePct = value => { const n = Number(value); return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0; };
   const affPool = Object.values(db.affiliates || {}).filter(a =>
-    a.guildName === guildName && participantIds.has(a.jid) && (a.pct || a.affiliatePct || 0) > 0
+    a.guildName === guildName && participantIds.has(a.jid) && _safePct(a.pct || a.affiliatePct) > 0
   );
 
   let affPoolPct = 0;
-  if (affPool.length) affPoolPct = Math.max(...affPool.map(a => Number(a.pct || a.affiliatePct) || 0));
+  if (affPool.length) affPoolPct = Math.max(...affPool.map(a => _safePct(a.pct || a.affiliatePct)));
 
   const payouts = {};
   let allocatedPct = 0;
@@ -1695,40 +1738,41 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
 
   const contractPayouts = {};
   if (keyData?.contracts) {
-    for (const [jid, pct] of Object.entries(keyData.contracts)) {
-      if (!participantIds.has(jid)) continue;
+    for (const [jid, rawPct] of Object.entries(keyData.contracts)) {
+      const pct = _safePct(rawPct);
+      if (!participantIds.has(jid) || pct <= 0) continue;
       payouts[jid] = payouts[jid] || { gold: 0, crystals: 0, kind: 'contract', percent: 0 };
       payouts[jid].gold   += Math.floor(nexus * (pct / 100));
       payouts[jid].crystals += Math.floor(crystals * (pct / 100));
-      payouts[jid].percent += Number(pct);
-      allocatedPct += Number(pct);
+      payouts[jid].percent += pct;
+      allocatedPct += pct;
     }
   }
 
-  const totalPct = Math.max(allocatedPct, 0);
+  const totalPct = Number.isFinite(allocatedPct) ? Math.max(allocatedPct, 0) : 0;
   const scale = totalPct > 100 ? 100 / totalPct : 1;
-
-  let guildNexus = nexus, guildCrystals = crystals;
+  // Apply Gate Loot aura to intended shares, then cap the combined payout per currency at the actual pool.
+  // Without the cap a 100% affiliate with a 5% loot aura was credited 105%, while the treasury display still showed gross.
+  const livePayouts = Object.fromEntries(Object.entries(payouts).filter(([jid]) => db.users?.[jid]));
+  const bounded = _boundedPayouts(livePayouts, scale, nexus, crystals, jid => {
+    try { return require('../utils/AuraSystem').AuraSystem.lootMult(db.users[jid]); } catch (e) { return 1; }
+  });
+  const guildNexus = bounded.nexus;
+  const guildCrystals = bounded.crystals;
   const affiliatePayouts = {};
-  for (const [jid, p] of Object.entries(payouts)) {
-    const hunter = db.users?.[jid];
-    let _auraL = 1; try { if (hunter) _auraL = require('../utils/AuraSystem').AuraSystem.lootMult(hunter); } catch (e) {} // Push #96f: aura title Gate Loot%
-    const goldCut = Math.floor(p.gold * scale * _auraL);
-    const crystalCut = Math.floor(p.crystals * scale * _auraL);
-    if (hunter) {
-      hunter.gold = (hunter.gold || 0) + goldCut;
-      hunter.manaCrystals = (hunter.manaCrystals || 0) + crystalCut;
-      if (goldCut > 0) {
-        try { require('../utils/DailyQuestSystem').trackQuestProgress(hunter, 'goldEarn', goldCut); } catch(e){}
-      }
+  for (const [jid, p] of Object.entries(livePayouts)) {
+    const hunter = db.users[jid];
+    const cut = bounded.cuts[jid] || { gold: 0, crystals: 0, percent: 0 };
+    const goldCut = cut.gold;
+    const crystalCut = cut.crystals;
+    hunter.gold = (Number(hunter.gold) || 0) + goldCut;
+    hunter.manaCrystals = (Number(hunter.manaCrystals) || 0) + crystalCut;
+    if (goldCut > 0) {
+      try { require('../utils/DailyQuestSystem').trackQuestProgress(hunter, 'goldEarn', goldCut); } catch(e){}
     }
-    affiliatePayouts[jid] = { gold: goldCut, crystals: crystalCut, kind: p.kind, percent: Number((p.percent * scale).toFixed(1)) };
-    guildNexus -= goldCut;
-    guildCrystals -= crystalCut;
-    if (p.kind === 'contract') contractPayouts[jid] = { gold: goldCut, crystals: crystalCut, percent: p.percent };
+    affiliatePayouts[jid] = { gold: goldCut, crystals: crystalCut, kind: p.kind, percent: cut.percent };
+    if (p.kind === 'contract') contractPayouts[jid] = { gold: goldCut, crystals: crystalCut, percent: cut.percent };
   }
-  guildNexus = Math.max(0, guildNexus);
-  guildCrystals = Math.max(0, guildCrystals);
 
   let dest, destinationText;
   if (guild) {
@@ -1860,9 +1904,9 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
 
   if (keepOpen) {
     gate.doublePending = true; gate.doublePendingAt = Date.now();
-    gate.raid.firstLoot = { nexus, crystals, destinationText };
+    gate.raid.firstLoot = { nexus: guildNexus, crystals: guildCrystals, grossNexus: nexus, grossCrystals: crystals, destinationText };
     if (saveDatabase) saveDatabase();
-    return { nexus, crystals, destinationText, dest, guild, contractPayouts, affiliatePayouts, wildPet, recovered, raiders, wildToken, doublePending: true };
+    return { nexus: guildNexus, crystals: guildCrystals, grossNexus: nexus, grossCrystals: crystals, destinationText, dest, guild, contractPayouts, affiliatePayouts, wildPet, recovered, raiders, wildToken, doublePending: true };
   }
   try { if (db && db.activeGates) delete db.activeGates[gate.id]; } catch (e) {}
   GateManager.clearGate(gate.id, db);
@@ -1876,13 +1920,13 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
   if (!gate.raid) gate.raid = { members: [], mode: 'solo', leader: null, status: 'done' };
   gate.raid.status = 'done';
   gate.raid.clearedAt = Date.now();
-  gate.raid.loot = { nexus, crystals, destinationText, dest, contractPayouts, affiliatePayouts, wildPet, recovered };
+  gate.raid.loot = { nexus: guildNexus, crystals: guildCrystals, grossNexus: nexus, grossCrystals: crystals, destinationText, dest, contractPayouts, affiliatePayouts, wildPet, recovered };
   let doubleBoxes = [];
   if (gate.isDouble) { try { doubleBoxes = grantDoubleBoxes(gate, db); } catch (e) {} } // Push #96d: survivors pick a box
   if (saveDatabase) saveDatabase();
 
   return {
-    nexus, crystals, destinationText, dest, guild,
+    nexus: guildNexus, crystals: guildCrystals, grossNexus: nexus, grossCrystals: crystals, destinationText, dest, guild,
     contractPayouts, affiliatePayouts, wildPet, recovered, raiders, wildToken, doubleBoxes,
   };
 }
@@ -2145,7 +2189,7 @@ try {
   _laneSlot(monsterDamage, 'last', 'gr_mdLast'); _laneSlot(monsterDodges, 'last', 'gr_mdodgeLast');
   _laneSlot(playerDamage, 'lastMiss', 'gr_pdLastMiss'); _laneSlot(playerDamage, 'partyAllies', 'gr_pdAllies');
 } catch (e) {}
-module.exports = { understaffGate, understaffWarning, UNDERSTAFF_MIN, UNDERSTAFF_MULT, CREW_NEED, crewNeedFor, crewHpMult, _currentRaidTarget, currentTarget: _currentRaidTarget, raidIsGhost, expireGhostRaid, evictFromAllRaids, RECRUIT_TTL_MS, LEAK_MULT, LEAK_ATK_CUT, LEAK_REGEN_CHANCE: 0.90, LEAK_DOMAIN_CHANCE: 0.80,
+module.exports = { __test: { boundedPayouts: _boundedPayouts }, understaffGate, understaffWarning, UNDERSTAFF_MIN, UNDERSTAFF_MULT, CREW_NEED, crewNeedFor, crewHpMult, _currentRaidTarget, currentTarget: _currentRaidTarget, raidIsGhost, expireGhostRaid, evictFromAllRaids, RECRUIT_TTL_MS, LEAK_MULT, LEAK_ATK_CUT, LEAK_REGEN_CHANCE: 0.90, LEAK_DOMAIN_CHANCE: 0.80,
   findOtherRaid,
   SEVERITY_BAND, dayFlex, rollRedExtra,
   floorTreasure, RAID_NEXUS_BOOST, GATE_TUNE, RED_GATE_TUNE, LEAK_TUNE, BEAST_HP_BUFF, BEAST_ATK_BUFF, RED_GATE_CHANCE, DOUBLE_DUNGEON_CHANCE, LEAK_CHANCE, RED_GATE_TEXT, sealedReason, leakMonster, leakReveal, morphLeak, LEAK_EVADE, succeedLeader, takeLeaderNotice, doublePending, evolveDouble, grantDoubleBoxes, // Push #96d

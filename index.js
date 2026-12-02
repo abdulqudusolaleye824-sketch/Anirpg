@@ -3,6 +3,7 @@ require('dotenv').config();
 try { require('./rpg/utils/SlowTask').installTimers(); } catch (e) {} // Push #96h-z13: name the task that blocks the loop
 
 const fs = require('fs');
+const zlib = require('zlib'); // compressed Atlas mirror stays safely below MongoDB's 16 MB BSON-document limit
 let cachedConfig = JSON.parse(fs.readFileSync('./config.json', 'utf-8'));
 const path = require('path');
 const readline = require('readline');
@@ -92,7 +93,9 @@ let mongoCollection = null;   // the DatabaseMirror model
 function databaseMirrorSchema() {
   return new mongoose.Schema({
     _id: { type: String },
-    doc: { type: mongoose.Schema.Types.Mixed },  // the full game DB (loose by design)
+    doc: { type: mongoose.Schema.Types.Mixed },  // legacy uncompressed mirror
+    docCompressed: { type: Buffer },             // current gzip-compressed JSON mirror
+    docEncoding: { type: String, default: null },
     userCount: { type: Number, default: 0 },     // denormalized — health checks without parsing
     botPush: { type: Number, default: null },    // which push wrote this doc
     updatedAt: { type: Number, default: Date.now },
@@ -102,14 +105,26 @@ function databaseMirrorSchema() {
 function _mirrorToDb(m) {
   if (!m) return null;
   const raw = typeof m.toObject === 'function' ? m.toObject({ virtuals: false }) : m;
-  if (raw.doc && typeof raw.doc === 'object') return raw.doc;          // Push #66 shape
-  const { _id, __v, doc, userCount, botPush, updatedAt, ...rest } = raw; // legacy: spread fields
-  return Object.keys(rest).length ? rest : null;
+  if (raw.docCompressed && raw.docEncoding === 'gzip-json-v1') {
+    let packed = raw.docCompressed;
+    if (!Buffer.isBuffer(packed)) {
+      if (packed && typeof packed.value === 'function') packed = packed.value(true);
+      else if (packed && Buffer.isBuffer(packed.buffer)) packed = packed.buffer.subarray(0, Number(packed.position) || packed.buffer.length);
+      else packed = Buffer.from(packed);
+    }
+    return JSON.parse(zlib.gunzipSync(packed).toString('utf8'));
+  }
+  if (raw.doc && typeof raw.doc === 'object') return raw.doc;          // legacy Push #66 shape
+  const { _id, __v, doc, docCompressed, docEncoding, userCount, botPush, updatedAt, ...rest } = raw;
+  return Object.keys(rest).length ? rest : null; // legacy: spread fields
 }
-function _mirrorDocToWrite() {
+function _mirrorDocToWrite(jsonText = null) {
+  const text = jsonText || serializeDb(0).str;
+  const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 6 });
   return {
     _id: 'main',
-    doc: database,
+    docCompressed: compressed,
+    docEncoding: 'gzip-json-v1',
     userCount: Object.keys(database.users || {}).length,
     botPush: (typeof Updates !== 'undefined' && Updates.BOT_VERSION) || null,
     updatedAt: Date.now(),
@@ -298,15 +313,15 @@ function _doMongoWrite() {
       try {
         // Push #23: size guard — never let a bloated DB silently kill the
         // mirror again. Skip + warn (throttled) instead of error-spamming.
-        let _approx = 0;
-        // Push #47: reuse the memoised serialization instead of stringifying the
-        // whole document a second time just to measure it.
-        try { _approx = serializeDb(250).bytes; } catch (e) { _approx = 0; }
-        if (_approx > 14 * 1024 * 1024) {
+        // MongoDB's hard BSON limit is 16 MB. Store a compressed snapshot, not the raw
+        // 17+ MB JSON string; retain a margin for BSON metadata and old documents remain readable.
+        let _writeDoc = null, _approx = 0;
+        try { _writeDoc = _mirrorDocToWrite(serializeDb(0).str); _approx = _writeDoc.docCompressed.length + 1024; } catch (e) { _approx = 16 * 1024 * 1024; }
+        if (!_writeDoc || _approx > 15 * 1024 * 1024) {
           const _now = Date.now();
           if (_now - _mongoSizeWarnAt > 3600 * 1000) {
             _mongoSizeWarnAt = _now;
-            console.error(`🚨 MongoDB mirror SKIPPED: database is ${(_approx / 1048576).toFixed(1)}MB (limit 16MB). JSON fallback is the live copy — investigate bloat!`);
+            console.error(`🚨 MongoDB mirror SKIPPED: compressed snapshot is ${(_approx / 1048576).toFixed(1)}MB (safe ceiling 15MB). JSON/SQLite remain the live copies.`);
           }
           return;
         }
@@ -349,7 +364,7 @@ function _doMongoWrite() {
         // schema metadata). replaceOne on the model applies the schema.
         await mongoCollection.replaceOne(
           { _id: 'main' },
-          _mirrorDocToWrite(),
+          _writeDoc,
           { upsert: true }
         );
         _lastMongoFlush = Date.now();
@@ -1006,7 +1021,7 @@ http.createServer(async (req, res) => {
             savedAt: (_d && _d.__savedAt) ? new Date(_d.__savedAt).toISOString() : (doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null),
             userCount: doc.userCount !== undefined ? doc.userCount : null,
             botPush: doc.botPush !== undefined ? doc.botPush : null,
-            schema: doc.doc !== undefined ? 'push66' : 'legacy',
+            schema: doc.docCompressed !== undefined ? (doc.docEncoding || 'compressed') : (doc.doc !== undefined ? 'push66' : 'legacy'),
           } : null;
         } catch (e) { mongoInfo.error = e.message; }
       }
@@ -1486,6 +1501,8 @@ let _forgeBusy = false;
 setInterval(async () => { if (_forgeBusy || !_dbReady) return; _forgeBusy = true; try { await require('./rpg/utils/CraftingSystem').tick(database, saveDatabase); } catch (e) { console.error('forge tick:', e.message); } finally { _forgeBusy = false; } }, 60 * 1000).unref?.();
 // Push #88w: transformation safety sweep — no form outlives 20 minutes.
 setInterval(() => { try { if (_dbReady) { const n = require('./rpg/utils/Transformation').sweep(database); if (n) saveDatabase(); } } catch (e) {} }, 60 * 1000).unref?.();
+// Reset bank liquidations wait out the 48-hour restore window; finalize due refunds durably.
+setInterval(() => { try { if (_dbReady && require('./commands/rpg/reset').processExpiredBankRefunds(database)) saveDatabase(); } catch (e) { console.error('reset bank-refund tick:', e.message); } }, 60 * 1000).unref?.();
 
 const AUTO_AFK_MS = 30 * 60 * 1000;
 setInterval(() => {
@@ -1560,6 +1577,16 @@ function startBotScheduler(personalityKey) {
 // ========================================
 // BOOT ALL CONFIGURED BOTS
 // ========================================
+function scheduleBotBootReport() {
+  let tries = 0;
+  const run = async () => {
+    tries++;
+    const ok = await MultiSocketManager.sendBootStatusReport(getDatabase);
+    if (!ok && tries < 4) setTimeout(run, 30_000).unref?.();
+  };
+  setTimeout(run, 60_000).unref?.();
+}
+
 async function startup() {
   const mongoOk = await connectMongo();
   // ── Push #23: freshest-wins persistence ──────────────────────────
@@ -1648,7 +1675,10 @@ async function startup() {
     const _ju = jsonDoc ? Object.keys(jsonDoc.users || {}).length : -1;
     if (_mu >= 0 && _ju >= 0 && _mu !== _ju) {
       _bootHealth.disagree = { mongoUsers: _mu, jsonUsers: _ju };
-      _pendingOwnerAlarms.push(`⚠️ *MIRRORS DISAGREED AT BOOT* ⚠️\n\nAtlas: ${_mu} users · JSON: ${_ju} users. Kept the fuller side; the other is preserved in snapshots/boot-*.json.\n\nBoot: ${new Date().toISOString()}`);
+      const _atlasOnly = Object.keys(mongoDoc.users || {}).some(k => !jsonDoc?.users?.[k]);
+      const _newerJsonSuperset = !_atlasOnly && _ju > _mu && jsonAt >= mongoAt && _loadedFrom !== 'mongo';
+      if (_newerJsonSuperset) console.log(`🔄 Atlas mirror is an older subset (${_mu} vs ${_ju}); loaded the newer complete copy and will sync it.`);
+      else _pendingOwnerAlarms.push(`⚠️ *DATABASE MIRROR NEEDS REVIEW* ⚠️\n\nAtlas: ${_mu} users · JSON: ${_ju} users. Loaded ${_loadedFrom.toUpperCase()}; both boot snapshots are preserved.\n\nBoot: ${new Date().toISOString()}`);
     }
   } catch {}
   if (!sqliteDoc && !mongoDoc && !jsonDoc) {
@@ -1715,6 +1745,7 @@ async function startup() {
     try { const r = require('./rpg/utils/Migrations103h').runUpPoints25(getDatabase()); if (r) { console.log(`📈 Migration 10-26: upgrade points re-valued (×2.5) for ${r} hunter(s)`); saveDatabase(); } } catch (e) { console.warn('[SILENT] Migration upPoints25:', e.message); }
     try { const r = require('./rpg/utils/Migrations103h').runRankPowerAlloc(getDatabase()); if (r) { console.log(`🏅 Migrations103j: allocations re-scaled for ${r} hunter(s)`); saveDatabase(); } } catch (e) { console.error('[migrations] alloc rank:', e.message); }
     try { const r = require('./rpg/utils/Migrations103h').runRankPower(getDatabase()); if (r) { console.log(`🏅 Migrations103h: rank power layer applied to ${r} hunter(s)`); saveDatabase(); } } catch (e) { console.error('Migrations103h rankPower failed:', e && e.message); }
+    try { const r = require('./rpg/utils/Migrations104a').apply(getDatabase()); if (r.changed) { console.log(`📈 Migrations104a: doubled progression gains for ${r.changed} players (${r.levelsBackfilled} level advances backfilled; ${r.skipped} skipped)`); saveDatabase(); } } catch (e) { console.error('Migrations104a progression rebalance failed:', e && e.message); }
     try { const r = require('./rpg/utils/Migrations102h').run(getDatabase()); if (r) { console.log(`🛠️ restored ${r} worn-away weapon(s) (BUG-075/086)`); saveDatabase(); } } catch (e) {} // Push #102h
     try { const n = GateManager.sweepStale(getDatabase()) + _docDiet(); if (n) { console.log(`🧹 document diet: ${n} item(s) removed`); saveDatabase(); } } catch (e) {}
     setInterval(() => { try { if (GateManager.sweepStale(getDatabase()) + _docDiet()) saveDatabase(); } catch (e) {} }, 10 * 60 * 1000).unref?.();
@@ -1839,6 +1870,7 @@ async function startup() {
       await new Promise(r => setTimeout(r, 1500));
     }
     console.log('✅ All bots startup initiated (forced list)');
+    scheduleBotBootReport();
     return;
   }
 
@@ -1935,6 +1967,7 @@ async function startup() {
     await new Promise(r => setTimeout(r, 1500));
   }
   console.log('✅ All bots startup initiated');
+  scheduleBotBootReport();
 
   // ── Init per-system schedulers that don't depend on any particular bot ─
   // Push #47: this called GuildWar.resolveExpiredWars() — a method that has

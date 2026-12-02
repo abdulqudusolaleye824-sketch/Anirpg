@@ -911,6 +911,39 @@ const _forbidden403 = {};              // key -> consecutive 403 closes
 const _relinkReason = {};              // key -> why it is parked ('403' | 'logged out')
 const _relinkNotifiedAt = {};          // key -> ts of the owner DM (once per parking)
 function relinkStatus() { const out = {}; for (const k of _loggedOut) out[k] = _relinkReason[k] || 'logged out'; return out; }
+async function sendBootStatusReport(getDatabase) {
+  try {
+    const db = typeof getDatabase === 'function' ? getDatabase() : null;
+    const owners = db ? Perms.getBotOwners(db) : [];
+    const routeKey = getFirstUsableSocketKey(); const route = routeKey ? botSockets[routeKey] : null;
+    if (!route || !owners.length) return false;
+    const health = Object.fromEntries((botHealthReport() || []).map(x => [x.key, x]));
+    const pairing = listPairingSessions() || {};
+    const linked = db?.linkedBots || {};
+    const keys = [...new Set([...Object.keys(linked), ...Object.keys(botSockets), ...Object.keys(pairing), ...Object.keys(relinkStatus())])].sort();
+    const lines = ['🔄 *BOT REBOOT STATUS*', `Checked ${new Date().toLocaleString('en-GB', { timeZone: 'Africa/Lagos' })} WAT`, ''];
+    for (const key of keys) {
+      const name = PersonalityManager.getDisplayName(key) || key;
+      const p = pairing[key]; const h = health[key]; const reason = _relinkReason[key];
+      let state;
+      if (reason === '403' || (_forbidden403[key] || 0) >= FORBIDDEN_MAX) state = `🚫 WhatsApp refused connection (${_forbidden403[key] || FORBIDDEN_MAX}× HTTP 403). Possible ban or removed linked device; WhatsApp does not let us distinguish automatically. Use /link ${key} after checking the phone.`;
+      else if (_loggedOut.has(key)) state = `🔌 logged out / needs relinking. Use /link ${key}.`;
+      else if (h?.online && h?.usable) state = '🟢 online and usable';
+      else if (p && /awaiting|starting|connecting/.test(p.status || '')) state = `📲 pairing/connecting (${p.status})`;
+      else if (linked[key] || botSockets[key]) state = '🟡 reconnecting or not yet verified';
+      else state = '⚪ not linked / no saved session';
+      lines.push(`• *${name}* — ${state}`);
+    }
+    if (!keys.length) lines.push('No linked bot sessions were found.');
+    let sent = 0; const seen = new Set();
+    for (const owner of owners) {
+      const target = String(owner || ''); if (!target || /@lid$/i.test(target)) continue;
+      const bare = target.split('@')[0].split(':')[0]; if (!bare || seen.has(bare)) continue; seen.add(bare);
+      try { await route.sendMessage(target.includes('@') ? target : `${target}@s.whatsapp.net`, { text: lines.join('\n') }); sent++; } catch (e) { console.warn('[boot report] owner DM failed:', e.message); }
+    }
+    return sent > 0;
+  } catch (e) { console.error('[boot report] failed:', e.message); return false; }
+}
 async function _notifyOwnersNeedsRelink(key, displayName, reason, getDatabase) {
   if (_relinkNotifiedAt[key] && Date.now() - _relinkNotifiedAt[key] < 6 * 3600000) return;
   _relinkNotifiedAt[key] = Date.now();
@@ -1126,7 +1159,7 @@ function isChatAddressed({ isGroup, isMentioned, isQuoted, nameInText }) {
 // ("why?", "yes") met silence — conversations couldn't flow. Now, after
 // the bot replies to someone, their follow-ups within 3 minutes are
 // answered without tagging. Each bot reply extends the window.
-const CHAT_WINDOW_MS = 3 * 60 * 1000;
+const CHAT_WINDOW_MS = 30 * 60 * 1000;
 const _chatWindows = new Map(); // chatId -> Map(sender -> lastBotReplyTs)
 function _inChatWindow(chatId, sender) {
   try {
@@ -1142,9 +1175,10 @@ function _touchChatWindow(chatId, sender) {
 }
 // /chatbot off mutes chatter in a group (slash commands still work).
 function isChatbotMuted(db, chatId) {
-  // Push #27: chatbot defaults OFF — a group chats only after /chatbot on.
+  // AI conversation is group-only; direct messages are never auto-answered.
+  // Groups remain opt-in and chat only after an admin runs /chatbot on.
   try {
-    if (chatId && !String(chatId).endsWith('@g.us')) return false; // DMs always chat
+    if (!chatId || !String(chatId).endsWith('@g.us')) return true;
     return !(db && db.groupSettings && db.groupSettings[chatId]
       && db.groupSettings[chatId].chatbot === true);
   } catch (_) { return true; }
@@ -1214,9 +1248,9 @@ async function _firstLinkSetup(key, displayName, sock, jid, getDatabase, saveDat
   if (!db.botSetup) db.botSetup = {};
   const rec = db.botSetup[key] || (db.botSetup[key] = {});
   const bareJid = String(jid).split(':')[0].split('@')[0];
-  const SETUP_VER = 'v2'; // bump to re-send the contact card to owners (v2: ✦ 𝐀𝐬𝐭𝐫𝐚™ branding)
-  if (rec.setupDoneFor === bareJid && rec.setupVer === SETUP_VER) return;
-  rec.setupDoneFor = bareJid; rec.setupVer = SETUP_VER; rec.setupAt = Date.now();
+  const SETUP_VER = 'v3'; // v3 retries the owner DM if WhatsApp rejected it on the first link.
+  if (rec.setupDoneFor === bareJid && rec.setupVer === SETUP_VER && rec.ownerNoticeFor === bareJid) return;
+  rec.setupAttemptAt = Date.now();
   try { if (saveDatabase) saveDatabase(); } catch (e) {}
   await new Promise(r => setTimeout(r, 4000)); // let the socket settle
   const done = [];
@@ -1229,17 +1263,22 @@ async function _firstLinkSetup(key, displayName, sock, jid, getDatabase, saveDat
   const pn = `${bareJid.replace(/[^0-9]/g, '')}`;
   const vcard = `BEGIN:VCARD\nVERSION:3.0\nFN:${displayName} ✦ 𝐀𝐬𝐭𝐫𝐚™\nORG:✦ 𝐀𝐬𝐭𝐫𝐚™;\nTEL;type=CELL;type=VOICE;waid=${pn}:+${pn}\nEND:VCARD`;
   if (!db.botContacts) db.botContacts = {}; db.botContacts[key] = { owners: owners.slice(), savedAt: Date.now() };
-  const seen = new Set();
+  const seen = new Set(); let notified = 0;
   for (const o of owners) {
-    const to = String(o || ''); if (/@lid$/i.test(to)) continue; // z26: phone JIDs only — LID duplicates the same person
+    const to = String(o || ''); if (/@lid$/i.test(to)) continue; // phone JIDs only — LID duplicates the same person
     const b = to.split('@')[0].split(':')[0]; if (!b || seen.has(b)) continue; seen.add(b);
     const target = to.includes('@') ? to : `${to}@s.whatsapp.net`;
     try {
-      await sock.sendMessage(target, { text: `🔗 *${displayName} is linked and online.*\n📱 Number: +${pn}\n⚙️ Setup: ${done.length ? done.join(' · ') : 'profile tweaks pending'}\n\nSave my contact below so my messages always reach you.` }, { asSelf: true });
-      await sock.sendMessage(target, { contacts: { displayName: `${displayName} ✦ 𝐀𝐬𝐭𝐫𝐚™`, contacts: [{ vcard }] } }, { asSelf: true });
-    } catch (e) { console.warn(`[${key}] link DM to ${b}:`, e.message); }
+      await sock.sendMessage(target, { text: `🔗 *${displayName} is linked and online.*\n📱 Number: +${pn}\n⚙️ Setup: ${done.length ? done.join(' · ') : 'profile tweaks pending'}\n\nA contact card follows; save it to your address book so you can identify this bot.` });
+      notified++;
+      try { await sock.sendMessage(target, { contacts: { displayName: `${displayName} ✦ 𝐀𝐬𝐭𝐫𝐚™`, contacts: [{ vcard }] } }); } catch (e) { console.warn(`[${key}] contact card delivery failed:`, e.message); }
+    } catch (e) { console.warn(`[${key}] owner link DM failed:`, e.message); }
   }
-  console.log(`🪪 [${key}] first-link setup done: ${done.join(', ') || 'nothing applied'}; notified ${seen.size} owner(s)`);
+  if (notified > 0) {
+    rec.setupDoneFor = bareJid; rec.setupVer = SETUP_VER; rec.setupAt = Date.now(); rec.ownerNoticeFor = bareJid; rec.ownerNoticeAt = Date.now();
+    try { if (saveDatabase) saveDatabase(); } catch (e) {}
+  }
+  console.log(`🪪 [${key}] first-link setup: ${done.join(', ') || 'profile tweaks pending'}; owner DM delivered to ${notified}/${seen.size}`);
 }
 function persistLinkedBot(getDatabase, saveDatabase, personalityKey, sock, phoneNumber) {
   try {
@@ -3421,7 +3460,7 @@ module.exports = {
   _waVersionTestReset,
   revokeSessionDir,
   getSocket,
-  relinkStatus, SqliteAuth, FORBIDDEN_MAX,
+  relinkStatus, sendBootStatusReport, SqliteAuth, FORBIDDEN_MAX,
   queueSerfDM, flushSerfOutbox, outboxSize,
   getPendingSocket,
   getLatestQr,

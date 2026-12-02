@@ -78,6 +78,8 @@ async function generateStatsCard(player, db) {
   const stats    = player.stats || {};
   const history  = player.stats_history || {};
   const alloc    = player.statAllocations || {};
+  let titleBoost = {};
+  try { titleBoost = require('../utils/TitleSystem').getEquippedBoost(player) || {}; } catch (e) {}
 
   // ── Background ──────────────────────────────────────────────────────────────
   const bg = ctx.createLinearGradient(0, 0, W, H);
@@ -196,18 +198,21 @@ async function generateStatsCard(player, db) {
   ctx.restore();
   LY += 18;
 
-  const maxHp  = stats.maxHp  || 100;
-  const maxEn  = stats.maxEnergy || 100;
+  const maxHp  = (stats.maxHp || 100) + (Number(titleBoost.maxHp) || 0);
+  const maxEn  = (stats.maxEnergy || 100) + (Number(titleBoost.maxEnergy) || 0);
+  const shownAtk = (Number(stats.atk) || 0) + (Number(titleBoost.atk) || 0);
+  const shownDef = (Number(stats.def) || 0) + (Number(titleBoost.def) || 0);
+  const shownSpeed = (Number(stats.speed) || 0) + (Number(titleBoost.speed) || 0);
 
   const statRows = [
     { label: 'HP',        value: `${(stats.hp||0).toLocaleString()} / ${maxHp.toLocaleString()}`,   bar: stats.hp,  barMax: maxHp,  color: '#ef5350' },
-    { label: 'ATK',       value: (stats.atk||0).toLocaleString(),   bar: stats.atk,  barMax: 2000, color: '#ff7043' },
-    { label: 'DEF',       value: (stats.def||0).toLocaleString(),   bar: stats.def,  barMax: 1500, color: '#42a5f5' },
-    { label: 'SPEED',     value: (stats.speed||0).toLocaleString(), bar: stats.speed,barMax: 500,  color: '#66bb6a' },
-    { label: 'MAGIC PWR', value: (stats.magicPower||0).toLocaleString(), bar: stats.magicPower, barMax: 2000, color: '#ab47bc' },
+    { label: 'ATK',       value: shownAtk.toLocaleString(),   bar: shownAtk,  barMax: 2000, color: '#ff7043' },
+    { label: 'DEF',       value: shownDef.toLocaleString(),   bar: shownDef,  barMax: 1500, color: '#42a5f5' },
+    { label: 'SPEED',     value: shownSpeed.toLocaleString(), bar: shownSpeed,barMax: 500,  color: '#66bb6a' },
+    { label: 'MAGIC PWR', value: ((Number(stats.magicPower)||0) + (Number(titleBoost.magicPower)||0)).toLocaleString(), bar: (Number(stats.magicPower)||0) + (Number(titleBoost.magicPower)||0), barMax: 2000, color: '#ab47bc' },
     { label: 'ENERGY',    value: `${(stats.energy||0).toLocaleString()} / ${maxEn.toLocaleString()}`, bar: stats.energy, barMax: maxEn, color: '#ffd600' },
-    { label: 'CRIT %',    value: `${(stats.critChance||10).toFixed(1)}%`, bar: stats.critChance||10, barMax: 100, color: '#ff9800' },
-    { label: 'LIFESTEAL', value: `${((alloc.lifesteal||0)*0.5).toFixed(1)}%`, bar: (alloc.lifesteal||0)*0.5, barMax: 50, color: '#e91e63' },
+    { label: 'CRIT %',    value: `${((Number(stats.critChance)||10) + (Number(titleBoost.critChance||titleBoost.crit)||0)).toFixed(1)}%`, bar: (Number(stats.critChance)||10) + (Number(titleBoost.critChance||titleBoost.crit)||0), barMax: 100, color: '#ff9800' },
+    { label: 'LIFESTEAL', value: `${(((alloc.lifesteal||0)*0.5) + (Number(titleBoost.lifesteal)||0)).toFixed(1)}%`, bar: (alloc.lifesteal||0)*0.5 + (Number(titleBoost.lifesteal)||0), barMax: 50, color: '#e91e63' },
   ];
 
   for (const row of statRows) {
