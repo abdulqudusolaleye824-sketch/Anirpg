@@ -11,7 +11,9 @@ function rankOf(p) {
   return MULT[r] != null ? r : 'E';
 }
 function mult(p) { return MULT[rankOf(p)] || 1; }
-// 10-30 (owner): Upgrade Points ride the rank ladder, and SS hunters get +10% more per point on top.
+// Owner (12-02): Upgrade Points ride the rank ladder E → SS and SS pays exactly
+// +50% more per point than S (S ×5.5 · SS ×7.5 × 1.10 = ×8.25 = 1.5 × S). This
+// is what makes the allocation layer scale BY RANK — no separate flat curve.
 const UP_SS_BONUS = 1.10;
 function upMult(p) { const r = rankOf(p); return (MULT[r] || 1) * (r === 'SS' || r === 'National' || r === 'Beyond' ? UP_SS_BONUS : 1); }
 // Push #103i (owner): monsters AND gear climb the same ladder with 25% less of the buff: 1 + (mult − 1) × 0.75.
@@ -24,4 +26,10 @@ const MONSTER_HP_X = 2;
 function monsterMult(rank) { const r = String(rank || 'E').toUpperCase().replace(/[^A-Z]/g, ''); const m = rankMult(r); return EASY_RANKS.has(r) ? 1 + (m - 1) * 0.75 : m; }
 function monsterHpMult(rank) { const r = String(rank || 'E').toUpperCase().replace(/[^A-Z]/g, ''); return monsterMult(r) * (EASY_RANKS.has(r) ? 1 : MONSTER_HP_X); }
 function gearMult(rank) { return 1 + (rankMult(rank) - 1) * 0.75; } // gear unchanged (hunters untouched)
-module.exports = { MULT, STATS, rankOf, mult, upMult, UP_SS_BONUS, rankMult, monsterMult, monsterHpMult, gearMult, EASY_RANKS, MONSTER_HP_X };
+// Owner (12-02): beast SPEED scales with rank. It used to be a flat 10 × role profile
+// at every rank — an S-rank gate full of beasts slower than a school of fish while
+// S-hunters sprint past. Steeper than the monster stat curve so high-rank beasts
+// stay a real race threat.
+const MONSTER_SPEED = { F: 0.8, E: 0.8, D: 1.0, C: 1.2, B: 1.5, A: 1.9, S: 2.4, SS: 3.0, NATIONAL: 3.3, BEYOND: 3.6 };
+function monsterSpeedMult(rank) { const r = String(rank || 'E').toUpperCase().replace(/[^A-Z]/g, ''); return MONSTER_SPEED[r] != null ? MONSTER_SPEED[r] : 1; }
+module.exports = { MULT, STATS, rankOf, mult, upMult, UP_SS_BONUS, rankMult, monsterMult, monsterHpMult, gearMult, EASY_RANKS, MONSTER_HP_X, MONSTER_SPEED, monsterSpeedMult };

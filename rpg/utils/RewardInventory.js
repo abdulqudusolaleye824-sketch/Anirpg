@@ -251,8 +251,32 @@ function consumeMaterial(player, name, qty) {
 // units over while the card said "×1". Take exactly one unit: decrement the stack, return a single-unit copy.
 function takeOne(items, idx) {
   const it = items[idx]; if (!it) return null;
-  const c = Math.max(1, Number(it.count || it.qty || it.quantity || 1) || 1);
+  const isGearish = it.isGear || it.isWeapon || ['gear', 'weapon', 'armor', 'accessory'].includes(String(it.type || '').toLowerCase());
+  const c = isGearish ? 1 : Math.max(1, Number(it.count || it.qty || it.quantity || 1) || 1);
   if (c > 1) { it.count = c - 1; delete it.qty; delete it.quantity; const one = { ...it, count: 1 }; delete one.qty; delete one.quantity; return one; }
   return items.splice(idx, 1)[0];
 }
-module.exports = { takeOne,  ensureInventory, grantItem, migrateLegacy, countMaterial, consumeMaterial, repairGearSlots, SLOT_MAP, VALID_SLOTS };
+
+// Owner (12-02): gifts take N units from a stack — NEVER more than the stack
+// holds, and gear/weapons stay 1-per-gift silently. Splits a stack with a fresh
+// id so the two halves can't be confused by serial lookups later.
+function takeN(items, idx, n = 1) {
+  const it = items[idx]; if (!it) return null;
+  n = Math.max(1, Math.floor(Number(n) || 1));
+  const isGearish = it.isGear || it.isWeapon || ['gear', 'weapon', 'armor', 'accessory'].includes(String(it.type || '').toLowerCase());
+  if (isGearish) return takeOne(items, idx); // cap 1, silently
+  const c = Math.max(1, Number(it.count || it.qty || it.quantity || 1) || 1);
+  const take = Math.min(c, n);
+  if (take >= c) {
+    const moved = { ...it, count: take };
+    delete moved.qty; delete moved.quantity;
+    items.splice(idx, 1);
+    return moved;
+  }
+  it.count = c - take; delete it.qty; delete it.quantity; // normalize source to count
+  const moved = { ...it, count: take };
+  delete moved.qty; delete moved.quantity;
+  moved.id = 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // fresh id for the split piece
+  return moved;
+}
+module.exports = { takeOne, takeN,  ensureInventory, grantItem, migrateLegacy, countMaterial, consumeMaterial, repairGearSlots, SLOT_MAP, VALID_SLOTS };

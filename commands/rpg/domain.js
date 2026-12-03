@@ -135,7 +135,7 @@ module.exports = {
     }
 
     if (sub === 'expand' || sub === 'cast' || sub === 'open') {
-      const battle = DS.findBattle(player, sender, db);
+      const battle = DS.findBattle(player, sender, db, msg?.key?.remoteJid);
       if (!battle) return sock.sendMessage(chatId, { text: '❌ You can only expand your domain inside a live raid, dungeon, instance or PvP battle.' }, { quoted: msg });
       if ((player.stats?.hp || 0) <= 0) return sock.sendMessage(chatId, { text: '❌ The dead expand nothing.' }, { quoted: msg });
       // Push #103b: PvP — the FIRST caster gathers for 10 s so the rival may open theirs; once both have fired,
@@ -168,7 +168,7 @@ module.exports = {
     // Push #96h-q: in battle, say whose domain stands, how long, and whether YOURS is ready.
     const _battle = [];
     try {
-      const b = DS.findBattle(player, sender, db);
+      const b = DS.findBattle(player, sender, db, msg?.key?.remoteJid);
       if (b && b.arena) {
         const cur = DS.active(b.arena);
         const mine = cur && (String(cur.ownerId) === String(player.jid || player.id || player.name) || (cur.ownerKeys || []).some(k => [player.jid, player.id, player.name].filter(Boolean).map(String).includes(k)));

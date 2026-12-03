@@ -56,11 +56,14 @@ async function offer(sock, chatId, msg, giverJid, o) {
     recipientName: o.recipientName || 'them',
     cmd: o.cmd,
     itemNum: o.itemNum,
+    count: Math.max(1, Math.floor(Number(o.count) || 1)), // Owner (12-02): counted gifts
+    synthetic: o.synthetic || null,                       // '/items' flow: counter key (mat:/card:/healthPotions…)
     expiresAt: Date.now() + TTL_MS,
   });
 
+  const _n = Math.max(1, Math.floor(Number(o.count) || 1));
   const text =
-    `🎁 Send *${o.item.name}* (${rarLabel(o.item.rarity)}) to *${o.recipientName || 'them'}*?\n\n` +
+    `🎁 Send *${o.item.name}*${_n > 1 ? ` ×${_n}` : ''} (${rarLabel(o.item.rarity)}) to *${o.recipientName || 'them'}*?\n\n` +
     `Do you really want to send this item?`;
 
   try {
@@ -81,7 +84,7 @@ async function offer(sock, chatId, msg, giverJid, o) {
       if (r && r.mode && !String(r.mode).startsWith('interactive')) {
         try {
           await sock.sendMessage(chatId, {
-            text: `👆 Those tap targets may not render here.\n\n*/confirm* → send *${o.item.name}* to *${o.recipientName || 'them'}*\n*/cancel* → keep it\n\n(Expires in 2 minutes.)`,
+            text: `👆 Those tap targets may not render here.\n\n*/confirm* → send *${o.item.name}*${_n > 1 ? ` ×${_n}` : ''} to *${o.recipientName || 'them'}*\n*/cancel* → keep it\n\n(Expires in 2 minutes.)`,
           }, { quoted: msg });
         } catch (e) {}
       }

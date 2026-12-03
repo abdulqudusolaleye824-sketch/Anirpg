@@ -128,9 +128,9 @@ function ensureTodayQuests(player, sock = null, jid = null) {
 
 // Push #97 (BUG-011): "Heal N times during battle" — is this hunter in a fight right now?
 // Counts gate raids, party/solo dungeons, instances, the labyrinth and PvP duels. Nothing else.
-function inBattle(player, db, sender) {
+function inBattle(player, db, sender, chatId) {
   try {
-    if (player && player.pvpBattle && player.pvpBattle.opponentId) return 'pvp';
+    if (player && require('./PvpScope').inPvpHere(player, chatId)) return 'pvp'; // home GC only (12-02)
     if (player && player.instance && player.instance.active) return 'instance';
     if (player && player.labyrinth && player.labyrinth.active) return 'labyrinth';
     if (db && db.soloDungeons && sender && db.soloDungeons[sender]) return 'dungeon';
@@ -141,7 +141,7 @@ function inBattle(player, db, sender) {
 }
 function trackBattleHeal(player, db, sock, sender, chatId, amount = 1) {
   if (!player) return null;
-  if (!inBattle(player, db, sender)) return null;
+  if (!inBattle(player, db, sender, chatId)) return null;
   return trackAndNotify(player, 'heal', amount, sock, sender, chatId);
 }
 

@@ -107,7 +107,7 @@ function start(chatId, jid, db) {
 
 function _arm(b, side, jid, oppJid, db, turn, pending) {
   const p = db.users[jid]; if (!p) return;
-  p.pvpBattle = { opponentId: oppJid, turn, pendingAction: pending || null, teamBattleId: b.id, teamSide: side, turnExpiresAt: Date.now() + TURN_MS };
+  p.pvpBattle = { opponentId: oppJid, turn, pendingAction: pending || null, teamBattleId: b.id, teamSide: side, chatId: b.chatId, turnExpiresAt: Date.now() + TURN_MS }; // 12-02: bound to the team arena's chat
 
   try { require('./RegenManager').markCombatAction(p); } catch (e) {}
 }

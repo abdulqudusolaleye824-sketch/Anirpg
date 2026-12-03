@@ -23,7 +23,7 @@ module.exports = {
     // ── Default: show help ─────────────────────────────────────
     if (!subCmd) {
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎒 *EQUIP COMMANDS* 💎\n${UI.PRO_BAR}\n\n/items — view equippable items\n/items -tier — sorted by rarity\n/equip [#] — equip gear by /inv serial\n/equip use [#] — equip/use item\n/equip gift [#] @player — gift item\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO KIT* — manage your loadout` : `🎒 *EQUIP COMMANDS*\n${UI.FREE_BAR}\n\n/items — view equippable items\n/items -tier — sorted by rarity\n/equip [#] — equip gear by /inv serial\n/equip use [#] — equip/use item\n/equip gift [#] @player — gift item\n${UI.FREE_BAR}\n${UI.upsell()}`)
+        text: (pro ? `${UI.PRO_BAR}\n🎒 *EQUIP COMMANDS* 💎\n${UI.PRO_BAR}\n\n/items — view equippable items\n/items -tier — sorted by rarity\n/equip [#] — equip gear by /inv serial\n/equip use [#] — equip/use item\n/equip gift [#] <count> @player — gift item (stackables split ×count · gear ×1)\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO KIT* — manage your loadout` : `🎒 *EQUIP COMMANDS*\n${UI.FREE_BAR}\n\n/items — view equippable items\n/items -tier — sorted by rarity\n/equip [#] — equip gear by /inv serial\n/equip use [#] — equip/use item\n/equip gift [#] <count> @player — gift item (stackables split ×count · gear ×1)\n${UI.FREE_BAR}\n${UI.upsell()}`)
       }, { quoted: msg });
     }
 
@@ -198,7 +198,7 @@ module.exports = {
       const _hpKey = { 'Health Potion': 'healthPotions', 'Medium Health Potion': 'mediumHealthPotions', 'Higher Health Potion': 'higherHealthPotions', 'Lower Health Potion': 'lowerHealthPotions' }[itemName];
       if (_isHealPotion && _hpKey && (inv[_hpKey] || 0) >= 1) {
         let _ib = null;
-        try { _ib = require('../../rpg/utils/RegenManager').checkInBattle(player, db); } catch (e) {}
+        try { _ib = require('../../rpg/utils/RegenManager').checkInBattle(player, db, chatId); } catch (e) {}
         if (_ib && _ib.type === 'gateraid') {
           const gate = _ib.battle;
           if ((gate.potionsUsed || 0) >= 5) {
@@ -402,7 +402,8 @@ module.exports = {
       if (_ix === -1) {
         return sock.sendMessage(chatId, { text: `❌ *${p.itemName}* is no longer in your inventory — gift cancelled.` }, { quoted: msg });
       }
-      const _item = _pool.splice(_ix, 1)[0];
+      const _item = require('../../rpg/utils/RewardInventory').takeN(_pool, _ix, Math.max(1, Number(p.count) || 1));
+      if (!_item) return sock.sendMessage(chatId, { text: `❌ *${p.itemName}* is no longer in your inventory — gift cancelled.` }, { quoted: msg });
       if (!recipient.inventory) recipient.inventory = { items: [] };
       if (!recipient.inventory.items) recipient.inventory.items = [];
       recipient.inventory.items.push({ ..._item, acquiredAt: Date.now() });
@@ -413,9 +414,23 @@ module.exports = {
       }, { quoted: msg });
     }
 
-    // ── /equip gift [#] @mention ───────────────────────────────
+    // ── /equip gift [#] <count> @mention ───────────────────────
     if (subCmd === 'gift') {
       const itemNum = parseInt(args[1]);
+      // Owner (12-02): the count argument is REQUIRED — no silent default.
+      // Stackables move min(count, available); gear ALWAYS ships ×1, silently.
+      let _giveCount = null;
+      for (const a of (args || []).slice(2)) {
+        const t = String(a || '').trim();
+        if (/^\d+$/.test(t)) { _giveCount = parseInt(t, 10); break; }
+      }
+      if (!itemNum || isNaN(itemNum) || itemNum < 1) {
+        return sock.sendMessage(chatId, { text: `❌ Usage: /equip gift <#> <count> @player\nExample: /equip gift 12 3 @player\nUse /inv to see the numbers — gear always gifts ×1 no matter the count.` }, { quoted: msg });
+      }
+      if (_giveCount == null || _giveCount < 1) {
+        return sock.sendMessage(chatId, { text: `❌ Be explicit — how many? /equip gift <#> <count> @player\nExample: /equip gift 12 3 @player\n(Gear always gifts ×1, so any count works for it.)` }, { quoted: msg });
+      }
+      const _gearish = (it) => !!it && (it.isGear || it.isWeapon || it.isArmor || ['gear', 'weapon', 'armor', 'accessory'].includes(String(it.type || '').toLowerCase()));
 
       const allItems = player.inventory?.items || [];
       // Push #50: gear is now included. Previously this used the usables-only
@@ -445,11 +460,12 @@ module.exports = {
       if (require('../../rpg/utils/RuneStones').isSoulbound(sorted[itemNum - 1])) return sock.sendMessage(chatId, { text: `🔒 *${sorted[itemNum - 1].name}* is soulbound — it cannot be given, traded or sold.` }, { quoted: msg }); // Push #96h-z20
       // Batch-48: counter/card items gift 1 unit — everything is transferable.
       if (sorted[itemNum - 1]._synthetic) {
-        const _t = require('./items')._transferSynthetic(player, recipient, sorted[itemNum - 1]);
+        const _t = require('./items')._transferSynthetic(player, recipient, sorted[itemNum - 1], Math.max(1, _giveCount || 1));
         if (!_t.ok) return sock.sendMessage(chatId, { text: `❌ ${(_t.error || 'Gift failed.')}` }, { quoted: msg });
         saveDatabase();
+        const _mv = Math.max(1, _t.moved || 1);
         return sock.sendMessage(chatId, {
-          text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(sorted[itemNum - 1].type)} *${sorted[itemNum - 1].name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(sorted[itemNum - 1].type)} *${sorted[itemNum - 1].name}*`)+` ×1 → *${recipient.name}*!\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${sorted[itemNum - 1].name}` : `\n${UI.upsell()}`),
+          text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(sorted[itemNum - 1].type)} *${sorted[itemNum - 1].name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(sorted[itemNum - 1].type)} *${sorted[itemNum - 1].name}*`)+` ×${_mv} → *${recipient.name}*!\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${sorted[itemNum - 1].name}` : `\n${UI.upsell()}`),
           mentions: [recipientId]
         }, { quoted: msg });
       }
@@ -461,12 +477,14 @@ module.exports = {
 
       // PRO epic-and-up gifts need an explicit confirmation (batch-22).
       const _giftItem = allItems[idx];
+      const _giveN = _gearish(_giftItem) ? 1 : Math.max(1, _giveCount || 1); // gear caps at 1, silently
       if (require('../../rpg/utils/GiftConfirm').needsConfirm(pro, _giftItem.rarity)) {
         return require('../../rpg/utils/GiftConfirm').offer(sock, chatId, msg, sender, {
           item: _giftItem, recipientId, recipientName: recipient.name || 'them', cmd: '/equip', itemNum,
+          count: _giveN,
         });
       }
-      const item = require('../../rpg/utils/RewardInventory').takeOne(allItems, idx);
+      const item = require('../../rpg/utils/RewardInventory').takeN(allItems, idx, _giveN);
       if (!recipient.inventory) recipient.inventory = { items: [] };
       if (!recipient.inventory.items) recipient.inventory.items = [];
       recipient.inventory.items.push(item);
@@ -479,7 +497,7 @@ module.exports = {
     }
 
     return sock.sendMessage(chatId, {
-      text: (pro ? `${UI.PRO_BAR}\n🎒 *EQUIP COMMANDS* 💎\n${UI.PRO_BAR}\n\n/items — view your items\n/equip [#] — equip gear by /inv serial\n/equip use [#] — use/equip item\n/equip gift [#] @player — gift item\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO KIT* — manage your loadout` : `🎒 *EQUIP COMMANDS*\n${UI.FREE_BAR}\n\n/items — view your items\n/equip [#] — equip gear by /inv serial\n/equip use [#] — use/equip item\n/equip gift [#] @player — gift item\n${UI.FREE_BAR}\n${UI.upsell()}`)
+      text: (pro ? `${UI.PRO_BAR}\n🎒 *EQUIP COMMANDS* 💎\n${UI.PRO_BAR}\n\n/items — view your items\n/equip [#] — equip gear by /inv serial\n/equip use [#] — use/equip item\n/equip gift [#] <count> @player — gift item (stackables split ×count · gear ×1)\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO KIT* — manage your loadout` : `🎒 *EQUIP COMMANDS*\n${UI.FREE_BAR}\n\n/items — view your items\n/equip [#] — equip gear by /inv serial\n/equip use [#] — use/equip item\n/equip gift [#] <count> @player — gift item (stackables split ×count · gear ×1)\n${UI.FREE_BAR}\n${UI.upsell()}`)
     }, { quoted: msg });
   }
 };

@@ -18,7 +18,7 @@ function gateImage(rank) {
 
 function gateCaption(gate) {
   const id = gate.id;
-  const isBoth = gate.currency === 'both' || ['B','A','S'].includes(gate.rank);
+  const isBoth = gate.currency === 'both' || ['B','A','S','SS'].includes(gate.rank);
   const priceLine = gate.isFree
     ? `「GATE PRICE: FREE」`
     : isBoth
@@ -90,6 +90,8 @@ function gateCaption(gate) {
   }
 
   const isDisaster = gate.rank === 'DISASTER';
+  const isSS = String(gate.rank || '').toUpperCase() === 'SS';
+  const _thr = isDisaster ? 'DISASTER' : isSS ? 'SS' : 'S';
   return [
     `╔════════「 ⚠️ SYSTEM WARNING ⚠️ 」════════╗`,
     ``,
@@ -99,12 +101,12 @@ function gateCaption(gate) {
     ``,
     `The Gate's energy output is rapidly exceeding measurable limits.`,
     ``,
-    `A **${isDisaster ? 'DISASTER-CLASS' : 'S'}-Rank Gate** has manifested.`,
+    `A **${isDisaster ? 'DISASTER-CLASS' : _thr}-Rank Gate** has manifested.`,
     ``,
     `All nearby hunters are advised to **evacuate immediately.**`,
     ``,
     `「GATE STATUS: ⚠️ CRITICAL」`,
-    `「THREAT LEVEL: ${isDisaster ? 'DISASTER' : 'S'}」`,
+    `「THREAT LEVEL: ${_thr}」`,
     `「ANOMALY INDEX: ████████」`,
     gateIdLine,
     priceLine,
@@ -129,6 +131,12 @@ const GATE_LOCK_MS         = 24 * 60 * 60 * 1000;
 const WAT_OFFSET_MS = 3600000;
 const WINDOW_MS     = 2 * 60 * 60 * 1000;
 const MIN_LEAD_MS   = 10 * 60 * 1000; // never schedule a spawn <10min out
+// Owner (12-02): gates per dungeon GC per day are capped. Public GCs get 5 gates a day;
+// Pro GCs get 7. Counted per WAT calendar day and persisted in db.gateSpawnMeta[chatId].
+const DAILY_GATE_CAP = 5;
+const PRO_DAILY_GATE_CAP = 7;
+function gateDayKey(now = Date.now()) { return new Date(now + WAT_OFFSET_MS).toISOString().slice(0, 10); } // WAT calendar day
+function isProGCNow(db, chatId) { try { return require('../rpg/utils/ProGC').isProGC(db, chatId); } catch (e) { return false; } }
 
 class GateSpawner {
   static activeTimers = {};
@@ -300,6 +308,25 @@ class GateSpawner {
     // 10-30 (owner): a /stop-ped group is paused — no gate spawns until /start or /switch (the schedule simply skips this tick).
     try { if (require('../bots/PersonalityManager').isStopped(chatId)) { console.log(`[GATE] ${chatId} is stopped — spawn skipped`); return; } } catch (e) {}
     sock = this.liveSocket(sock);
+    // Owner (12-02): daily gate cap — 5/day in public, 7/day in Pro GCs (WAT day).
+    try {
+      if (!db.gateSpawnMeta) db.gateSpawnMeta = {};
+      const dayTop = gateDayKey();
+      const metaTop = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+      if (metaTop.spawnDay !== dayTop) { metaTop.spawnDay = dayTop; metaTop.spawnDayCount = 0; }
+      const dailyCap = isProGCNow(db, chatId) ? PRO_DAILY_GATE_CAP : DAILY_GATE_CAP;
+      if ((metaTop.spawnDayCount || 0) >= dailyCap) {
+        // Quota spent — wake after midnight WAT (+5min grace) instead of every 2h window.
+        const nowW = Date.now();
+        const d = new Date(nowW + WAT_OFFSET_MS);
+        const midnightWAT = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - WAT_OFFSET_MS + 5 * 60 * 1000;
+        metaTop.nextSpawnAt = midnightWAT;
+        try { if (saveDatabase) saveDatabase(); } catch (e) {}
+        console.log(`[GATE] ${chatId}: daily cap ${dailyCap} reached (${metaTop.spawnDayCount}/${dailyCap}) — next spawn after midnight WAT`);
+        this.activeTimers[chatId] = setTimeout(() => { this.spawnGate(sock, chatId, getDatabase, saveDatabase); }, Math.max(1000, midnightWAT - nowW));
+        return;
+      }
+    } catch (e) { console.error('[GATE] daily cap check failed (allowing spawn):', e.message); }
 
     if (this.checkUnboughtLock(chatId, db)) {
       this.activeTimers[chatId] = setTimeout(() => {
@@ -350,6 +377,10 @@ class GateSpawner {
 
     if (!db.gateSpawnMeta) db.gateSpawnMeta = {};
     const meta = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+    const daySpawn = gateDayKey();
+    if (meta.spawnDay !== daySpawn) { meta.spawnDay = daySpawn; meta.spawnDayCount = 0; }
+    meta.spawnDayCount = (meta.spawnDayCount || 0) + 1; // Owner (12-02): daily cap counter (rolls off at WAT midnight)
+    try { if (saveDatabase) saveDatabase(); } catch (e) {}
     if (!gate.isFree) {
       meta.lastBuyableGateId = gate.id;
       meta.lastUnboughtSpawnAt = gate.spawnTime;

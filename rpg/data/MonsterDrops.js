@@ -319,6 +319,9 @@ const MONSTER_DROPS = {
 };
 
 // ─── BASE MATERIALS PER GATE RANK ───────────────────────────────
+// Owner (12-02): SS boss rolls use the S boss pool (SS = S torn open, not new bosses).
+MONSTER_DROPS.SS = MONSTER_DROPS.S;
+
 const BASE_MATERIALS = {
   F:        ['Wood', 'Leather', 'Bone', 'Flint', 'Coal', 'String', 'Wool', 'Cobblestone'],
   E:        ['Iron Ingot', 'Copper Ingot', 'Granite', 'Sandstone', 'Feather', 'Hide', 'Andesite', 'Diorite'],

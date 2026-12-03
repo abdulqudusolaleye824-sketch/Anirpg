@@ -9,6 +9,8 @@
 //   · Form multipliers: SS ×4 · SS2 ×5 · SS3 ×6 · SSG ×6.5 · SS4 ×6.8 · SSB ×7
 //     · Blue Evolved ×8 · Beast ×8.5 · Ultra Ego ×8.5 (rises to ×10 as HP falls)
 //     · UI Sign ×9 · MUI ×10 · Kaioken ×2 stacked on top of the current form.
+//   · HP pool (12-02): every form multiplies max HP by ≈ 1+(ATK−1)×0.5
+//     (MUI ≈ ×5.5, SSG ≈ ×3.75 …) — Great Ape keeps its explicit ×3 HP chassis.
 //   · Upkeep PER COMBAT ACTION (turn) of the form's tier: base 10 · ascended 15
 //     · god 5 · ss4 20 · transcendent 30. Each transformation SKILL level cuts
 //     · the upkeep by 20% multiplicatively and raises the form's ATK multiplier
@@ -69,6 +71,19 @@ function formMultiplier(p, form = p?.saiyanForm) {
   return { atk: (f.atk || mult) * k * skillBoost, def: (f.def || mult) * k, speed: (f.speed || mult) * k, armorPen: f.armorPen || 0, critDamage: f.critDamage || 0, dodge: f.dodge || 0 };
 }
 
+/**
+ * HP multiplier for a form (owner, 12-02): HP scales at half the form's ATK growth —
+ *   HP mult ≈ 1 + (ATK − 1) × 0.5   →  MUI (ATK ×10) ≈ ×5.5, SS (×4) ×2.5 …
+ * Great Ape keeps its explicit ×3 HP pool (a beast chassis, not a ki form).
+ * Kaioken (×2) → ×1.5.
+ */
+function hpMultFor(f) {
+  if (!f) return 1;
+  if (f.hp != null) return Math.max(1, Number(f.hp) || 1); // explicit override (Great Ape ×3)
+  const atk = Number(f.atk || f.mult || 1) || 1;
+  return Math.max(1, 1 + (atk - 1) * 0.5);
+}
+
 /** Multipliers that are PHYSICALLY on the player's stats right now (1× when not applied). */
 function appliedMultipliers(p) {
   const a = p && p.saiyanFormApplied;
@@ -85,7 +100,7 @@ function applyFormStats(p, f) {
   if (!form || !p.saiyanForm) return null;
   revertFormStats(p, { silent: true }); // always start from a clean, un-transformed base
   const m = formMultiplier(p, form.name);
-  const mults = { atk: Number(m.atk) || 1, def: Number(m.def) || 1, speed: Number(m.speed) || 1, maxHp: Number(form.hp) || 1 };
+  const mults = { atk: Number(m.atk) || 1, def: Number(m.def) || 1, speed: Number(m.speed) || 1, maxHp: hpMultFor(form) }; // 12-02: HP mult ≈ 1+(ATK−1)×0.5 (Great Ape keeps ×3)
   const pre = {}, applied = {};
   for (const k of FORM_STATS) {
     const cur = Number(p.stats[k]) || 0;
@@ -260,6 +275,22 @@ function noteSurvivedFight(p) {
   return 1;
 }
 function zenkaiPct(p) { return Math.max(0, Math.min(15, Number(p && p.saiyanZenkaiPct) || 0)); }
+/** 12-02: one-line note for transformation skills in /skills — ATK at current level, Max HP mult, upkeep after the −20%/level discount. */
+function transformSkillNote(entry, p) {
+  if (!entry) return null;
+  const isTransform = String(entry.saiyanEffect || '') === 'transformForm' || !!entry.formName;
+  if (!isTransform) return null;
+  const f = findForm(entry.formName || entry.name); if (!f) return null;
+  const lv = Math.max(1, Number(entry.level) || 1);
+  const hpMult = hpMultFor(f);
+  const baseAtk = Number(f.atk || f.mult || 1) || 1;
+  const atkNow = baseAtk * (1 + 0.25 * Math.max(0, lv - 1));
+  const up = upkeepFor(f, lv);
+  const baseUp = upkeepFor(f, 1);
+  const r = (n) => String(Math.round(n * 10) / 10).replace(/\.0$/, '');
+  return `ATK ×${r(atkNow)}${lv > 1 ? ` (base ×${r(baseAtk)} · +25%/Lv)` : ''} · ❤️ Max HP ×${r(hpMult)} · 🟡 Upkeep ${up} Ki/action${lv > 1 ? ` (base ${baseUp} · −20%/Lv)` : ''}`;
+}
+
 function removeClassState(p) { if (!p) return; revertFormStats(p); for (const k of Object.keys(p)) if (k.startsWith('saiyan') || k.startsWith('_saiyan')) delete p[k]; }
 function revertText(p) { const f = findForm(p?.saiyanForm); if (!f) return 'You are not transformed.'; return `Revert ${f.name}?`; }
 
@@ -286,7 +317,8 @@ function transformationLine(form, playerName = 'Saiyan') {
   const f = typeof form === 'string' ? findForm(form) : form; if (!f) return `✨ ${playerName} powers up!`;
   const call = FORM_CALLS[f.name] || { aura: '✨', lines: [`${f.name} awakens!`] };
   const m = f.name === 'Great Ape' ? { atk: 3, def: 3, speed: 0.7 } : { atk: f.atk || f.mult || 1, def: f.def || f.mult || 1, speed: f.speed || f.mult || 1 };
-  const multTxt = `⚔️ ATK ×${m.atk} · 🛡️ DEF ×${m.def} · 💨 SPD ×${m.speed}${f.hp ? ` · ❤️ HP ×${f.hp}` : ''}`;
+  const hpMult = hpMultFor(f);
+  const multTxt = `⚔️ ATK ×${m.atk} · 🛡️ DEF ×${m.def} · 💨 SPD ×${m.speed}${hpMult !== 1 ? ` · ❤️ HP ×${hpMult}` : ''}`;
   const upkeep = upkeepFor(f);
   const wk = TIER_WEAKEN[f.tier] || TIER_WEAKEN.base;
   const extra = [`${call.aura} *${playerName}* — ${call.lines[0]}`, ...call.lines.slice(1)];
@@ -297,9 +329,10 @@ function transformationLine(form, playerName = 'Saiyan') {
 
 module.exports = {
   FORMS, TIER_UPKEEP, TIER_WEAKEN, AFTERMATH_BLEED, SURGE_FORMS, FORM_CALLS,
-  isSaiyan: cc, findForm, formMultiplier, appliedMultipliers,
+  isSaiyan: cc, findForm, formMultiplier, appliedMultipliers, hpMultFor,
   applyFormStats, revertFormStats, reapplyFormStats,
   cast, endForm, revert, upkeep, resetFight, removeClassState, revertText,
   chargeUltraEgoHit, formFlags, noteSurvivedFight, zenkaiPct, upkeepFor, tickFormKi,
+  transformSkillNote,
   prepareSkillEntry, noteSkillCast, onCombatAction, tryNeverYield, bossDamageMult, transformationLine,
 };

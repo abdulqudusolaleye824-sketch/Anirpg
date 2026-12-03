@@ -34,8 +34,8 @@ function normaliseJid(jid) {
 function detectActiveCombat(player, chatId, db, sender) {
   const sNum = normaliseJid(sender || player.id || player.jid || player._id);
 
-  // 1. PvP Battle
-  if (player.pvpBattle) {
+  // 1. PvP Battle — only in the duel's home GC (owner 12-02)
+  if (require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) {
     return { type: 'pvp', battle: player.pvpBattle };
   }
 

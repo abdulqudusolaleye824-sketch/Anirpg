@@ -73,6 +73,7 @@ module.exports = {
       msg2 += `${FRAME}\n`;
       msg2 += '/gear equip <#> — equip from list\n';
       msg2 += '/gear unequip <slot> — e.g. /gear unequip helmet\n';
+      msg2 += '/gear unequip all — strip every worn piece back to your bags\n';
       msg2 += '/gear give <#> @user — transfer gear\n';
       msg2 += `${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GEAR* — ${Object.values(player.equippedGear).length} equipped · ${gearItems.length} banked` : `\n${UI.upsell()}`);
 
@@ -106,12 +107,38 @@ module.exports = {
       return sock.sendMessage(chatId, { text: reply }, { quoted: msg });
     }
 
-    // ── /gear unequip <slot> ───────────────────────────────────
+    // ── /gear unequip <slot>  ·  /gear unequip all ─────────────
     if (sub === 'unequip') {
       const slotName = (args[1] || '').toLowerCase();
+
+      // Owner (12-02): strip EVERY equipped piece back to the bag in one call.
+      if (slotName === 'all') {
+        const equippedSlots = Object.keys(player.equippedGear || {});
+        const returned = [];
+        for (const sl of equippedSlots.slice()) {
+          try {
+            const piece = unequipGear(player, sl);
+            if (piece) {
+              if (!piece.id) piece.id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+              if (!player.inventory) player.inventory = {};
+              if (!Array.isArray(player.inventory.items)) player.inventory.items = [];
+              player.inventory.items.push(piece);
+              returned.push({ piece, slot: sl });
+            }
+          } catch (e) { /* unequipGear is idempotent-ish; skip a bad slot */ }
+        }
+        saveDatabase();
+        if (!returned.length) return sock.sendMessage(chatId, { text: '❌ You have no gear equipped.' }, { quoted: msg });
+        const lines = returned.map(({ piece, slot }) =>
+          `• ${(SLOT_INFO[slot] || {}).emoji || '🎒'} *${piece.name}* → inventory (🔧 ${piece.durability ?? '?'}/${piece.maxDurability ?? '?'})`);
+        return sock.sendMessage(chatId, {
+          text: `📦 *FULL UNEQUIP COMPLETE* — ${returned.length} piece${returned.length > 1 ? 's' : ''} returned to your inventory:\n${lines.join('\n')}\n\nEquip anything again with */gear equip*.`
+        }, { quoted: msg });
+      }
+
       if (!GEAR_SLOTS.includes(slotName)) {
         return sock.sendMessage(chatId, {
-          text: '❌ Invalid slot!\n\nSlots: ' + GEAR_SLOTS.join(', ')
+          text: '❌ Invalid slot!\n\nSlots: ' + GEAR_SLOTS.join(', ') + '\nOr: /gear unequip all — strip everything at once'
         }, { quoted: msg });
       }
 
@@ -168,7 +195,7 @@ module.exports = {
     }
 
     return sock.sendMessage(chatId, {
-      text: (pro ? `${UI.PRO_BAR}\n⚔️ *GEAR COMMANDS* 💎\n${UI.PRO_BAR}\n\n/gear — view gear\n/gear equip <#>\n/gear unequip <slot>\n/gear give <#> @user\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO GEAR* — manage your kit` : `⚔️ *GEAR COMMANDS*\n${UI.FREE_BAR}\n\n/gear — view gear\n/gear equip <#>\n/gear unequip <slot>\n/gear give <#> @user\n${UI.FREE_BAR}\n${UI.upsell()}`)
+      text: (pro ? `${UI.PRO_BAR}\n⚔️ *GEAR COMMANDS* 💎\n${UI.PRO_BAR}\n\n/gear — view gear\n/gear equip <#>\n/gear unequip <slot>\n/gear unequip all — strip everything\n/gear give <#> @user\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO GEAR* — manage your kit` : `⚔️ *GEAR COMMANDS*\n${UI.FREE_BAR}\n\n/gear — view gear\n/gear equip <#>\n/gear unequip <slot>\n/gear unequip all — strip everything\n/gear give <#> @user\n${UI.FREE_BAR}\n${UI.upsell()}`)
     }, { quoted: msg });
   }
 };

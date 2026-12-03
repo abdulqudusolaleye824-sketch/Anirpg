@@ -130,7 +130,7 @@ ${FRAME}` + (pro ? '' : `\n${UI.upsell()}`)
     // ── 4b. Route into modern battle engines (mirrors /attack routing) ──
     // The legacy queue in step 5 is write-only for these engines — forward instead.
     // PvP: lock the skill as this turn's move
-    if (player.pvpBattle) {
+    if (require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) { // home GC only (12-02)
       const _rdy = skillReady(player, skill);
       if (!_rdy.ok) return sock.sendMessage(chatId, { text: `❌ ${_rdy.reason}` }, { quoted: msg });
       // Push #88b: engine sets the cooldown itself — pre-setting here made every routed skill instantly 'on cooldown'.
@@ -193,7 +193,7 @@ ${FRAME}` + (pro ? '' : `\n${UI.upsell()}`)
     // First, check if the player is in an active battle. If so, queue
     // the action in the battle and tell the dispatcher to wait for
     // round resolution. Otherwise, fire the skill immediately.
-    const inBattle = checkInBattle(player, db);
+    const inBattle = checkInBattle(player, db, chatId);
     if (inBattle) {
       // Queue the action in the current battle
       const cmdName = extractCommandName(msg, sender);
@@ -402,7 +402,8 @@ async function healerHandler(sock, msg, player, skill, db, saveDatabase, getData
       const _busy = (() => {
         try {
           if (targetPlayer.instance && targetPlayer.instance.active) return 'inside an instance';
-          if (checkInBattle(targetPlayer, db)) return 'in a battle';
+          if (targetPlayer.pvpBattle && targetPlayer.pvpBattle.opponentId) return 'in a battle'; // BUG-210: a duelist cannot be patched from outside their arena — true in ANY chat
+          if (checkInBattle(targetPlayer, db, chatId)) return 'in a battle';
           const { GateManager } = require('../../rpg/dungeons/GateManager'); const tn = normaliseJidShort(mentioned);
           for (const g of Object.values(GateManager.gates || {})) if (g?.raid?.status === 'active' && g.raid.members?.some(m => normaliseJidShort(m.id) === tn)) return 'in a gate raid';
           const DPM = require('../../rpg/dungeons/DungeonPartyManager'); const pt = DPM.getPartyByPlayer && DPM.getPartyByPlayer(mentioned); if (pt && pt.dungeon) return 'in a dungeon';
@@ -731,7 +732,7 @@ function setSkillCooldown(player, skill) {
 }
 
 // Battle types: 'dungeon_solo', 'dungeon_party', 'boss', 'pvp', 'guild_raid'
-function checkInBattle(player, db) {
+function checkInBattle(player, db, chatId) {
   // Solo dungeon battle
   if (player.dungeon?.currentBattle) {
     return { type: 'dungeon_solo', battle: player.dungeon.currentBattle, context: player.dungeon };
@@ -740,8 +741,8 @@ function checkInBattle(player, db) {
   if (player.boss?.currentBattle) {
     return { type: 'boss', battle: player.boss.currentBattle, context: player.boss };
   }
-  // PvP battle (stored on the player object)
-  if (player.pvpBattle) {
+  // PvP battle (stored on the player object) — home GC only (12-02)
+  if (require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) {
     return { type: 'pvp', battle: player.pvpBattle, context: player };
   }
   // Party battle — find the party the player is in

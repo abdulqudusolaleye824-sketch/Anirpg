@@ -191,13 +191,19 @@ function buildGateMonsters(rank, floors, strengthPct = 100, bossName = null) {
   return orderFloors(monsters);
 }
 
+// Owner (12-02): every rank's base monster HP and boss HP ×1.4 — monsters
+// 40% stronger than hunters at base; the rank-power ladder (RankPower.monsterMult/
+// monsterHpMult) and raid scaling ride on top of these, from there.
 const GATE_RANKS = {
-  E: { emoji:'⚫', label:'E-Rank Gate', floors:3, monsterRange:[15,45], bossHp:400,   priceRange:[3000,6000],      manaPriceRange:[0,0],        currency:'nexus', currencySafe:[800,1400], lootTier:'common',    isFree:false, description:'Standard low-tier gate. Costs Nexus.' },
-  D: { emoji:'🟤', label:'D-Rank Gate', floors:4, monsterRange:[45,105], bossHp:1000,  priceRange:[8000,16000],     manaPriceRange:[0,0],        currency:'nexus', currencySafe:[2000,3600], lootTier:'uncommon',  isFree:false, description:'Mid-low tier. Costs Nexus.' },
-  C: { emoji:'🔵', label:'C-Rank Gate', floors:5, monsterRange:[105,210], bossHp:2500, priceRange:[20000,40000],    manaPriceRange:[0,0],        currency:'nexus', currencySafe:[5000,9000], lootTier:'rare',     isFree:false, description:'Mid tier. Costs Nexus.' },
-  B: { emoji:'🟢', label:'B-Rank Gate', floors:6, monsterRange:[210,360], bossHp:6000, priceRange:[50000,100000], manaPriceRange:[100,300],   currency:'both',  currencySafe:[12000,22000], lootTier:'rare',    isFree:false, description:'High tier. Requires Nexus AND Mana Stones.' },
-  A: { emoji:'🟡', label:'A-Rank Gate', floors:7, monsterRange:[360,600], bossHp:15000, priceRange:[150000,300000], manaPriceRange:[30000,50000], currency:'both',  currencySafe:[36000,68000], lootTier:'epic',   isFree:false, description:'Elite tier. Requires Nexus AND Mana Stones.' },
-  S: { emoji:'🔴', label:'S-Rank Gate', floors:8, monsterRange:[600,1200], bossHp:40000, priceRange:[500000,1000000], manaPriceRange:[55000,105000], currency:'both', currencySafe:[120000,220000], lootTier:'legendary', isFree:false, description:'National-level threat. Requires Nexus AND Mana Stones.' },
+  E: { emoji:'⚫', label:'E-Rank Gate', floors:3, monsterRange:[21,63], bossHp:560,   priceRange:[3000,6000],      manaPriceRange:[0,0],        currency:'nexus', currencySafe:[800,1400], lootTier:'common',    isFree:false, description:'Standard low-tier gate. Costs Nexus.' },
+  D: { emoji:'🟤', label:'D-Rank Gate', floors:4, monsterRange:[63,147], bossHp:1400,  priceRange:[8000,16000],     manaPriceRange:[0,0],        currency:'nexus', currencySafe:[2000,3600], lootTier:'uncommon',  isFree:false, description:'Mid-low tier. Costs Nexus.' },
+  C: { emoji:'🔵', label:'C-Rank Gate', floors:5, monsterRange:[147,294], bossHp:3500, priceRange:[20000,40000],    manaPriceRange:[0,0],        currency:'nexus', currencySafe:[5000,9000], lootTier:'rare',     isFree:false, description:'Mid tier. Costs Nexus.' },
+  B: { emoji:'🟢', label:'B-Rank Gate', floors:6, monsterRange:[294,504], bossHp:8400, priceRange:[50000,100000], manaPriceRange:[100,300],   currency:'both',  currencySafe:[12000,22000], lootTier:'rare',    isFree:false, description:'High tier. Requires Nexus AND Mana Stones.' },
+  A: { emoji:'🟡', label:'A-Rank Gate', floors:7, monsterRange:[504,840], bossHp:21000, priceRange:[150000,300000], manaPriceRange:[30000,50000], currency:'both',  currencySafe:[36000,68000], lootTier:'epic',   isFree:false, description:'Elite tier. Requires Nexus AND Mana Stones.' },
+  S: { emoji:'🔴', label:'S-Rank Gate', floors:8, monsterRange:[840,1680], bossHp:56000, priceRange:[500000,1000000], manaPriceRange:[55000,105000], currency:'both', currencySafe:[120000,220000], lootTier:'legendary', isFree:false, description:'National-level threat. Requires Nexus AND Mana Stones.' },
+  // Owner (12-02): SS — the S gate torn open (weekly warp, one per GC per ISO week from GateRaid.maybeWarpToSSGate).
+  // Exactly +50% over S: [840,1680]×1.5 = [1260,2520], boss 56000×1.5 = 84,000. Never spawns naturally.
+  SS: { emoji:'💠', label:'SS-Rank Gate', floors:8, monsterRange:[1260,2520], bossHp:84000, priceRange:[750000,1500000], manaPriceRange:[82500,157500], currency:'both', currencySafe:[180000,330000], lootTier:'legendary', isFree:false, description:'Beyond the S-rank light. 50% stronger than an S gate. Requires Nexus AND Mana Stones.' },
 };
 
 const LOOT_TABLES = {};
@@ -218,7 +224,7 @@ class GateManager {
     const specificPath = path.join(__dirname, '..', '..', 'assets', 'gates', rankFile);
     if (fs.existsSync(specificPath)) return specificPath;
 
-    const file = r === 'S'                ? 's_rank.jpg'
+    const file = (r === 'S' || r === 'SS') ? 's_rank.jpg'
                : (r === 'A' || r === 'B') ? 'ab_rank.jpg'
                :                            'cde_rank.jpg';
     return path.join(__dirname, '..', '..', 'assets', 'gates', file);
@@ -229,7 +235,7 @@ class GateManager {
     const rank = this.rollGateRank(groupAverageRank);
     const rankData = GATE_RANKS[rank] || GATE_RANKS['E'];
     const isFree = false;
-    const isBoth = ['B','A','S'].includes(rank);
+    const isBoth = ['B','A','S','SS'].includes(rank);
     const currency = isBoth ? 'both' : 'nexus';
 
     const pool = MONSTER_DROPS[rank]?.monsters || MONSTER_DROPS['E'].monsters;
@@ -368,7 +374,7 @@ class GateManager {
     const guild = require('../utils/GuildContractManager').findGuild(db, guildName); // Push #71: guilds are keyed by id, not name
     if (!guild) return { success:false, reason:'Guild not found.' };
 
-    const isBoth = gate.currency === 'both' || ['B','A','S'].includes(gate.rank);
+    const isBoth = gate.currency === 'both' || ['B','A','S','SS'].includes(gate.rank);
     if (isBoth) {
       if ((guild.treasury || 0) < gate.purchasePrice || (guild.manaTreasury || 0) < (gate.manaPrice || 0)) {
         return {
@@ -537,7 +543,7 @@ class GateManager {
     const timeLeft = Math.max(0, gate.breakTime - Date.now());
     const h = Math.floor(timeLeft / 3600000);
     const m = Math.floor((timeLeft % 3600000) / 60000);
-    const isBoth = gate.currency === 'both' || ['B','A','S'].includes(gate.rank);
+    const isBoth = gate.currency === 'both' || ['B','A','S','SS'].includes(gate.rank);
     const priceTxt = `${gate.purchasePrice.toLocaleString()} 💠 Nexus` + (isBoth ? ` + ${gate.manaPrice.toLocaleString()} 💎 Mana` : '');
     return [
       `${rd.emoji} *${rd.label}* [${gate.id}]`,
@@ -553,8 +559,8 @@ class GateManager {
 GateManager.formatGateAnnouncement = function(gate) {
   const rd = GATE_RANKS[gate.rank] || GATE_RANKS['E'];
   const timeLeft = Math.floor((gate.breakTime - Date.now()) / 60000);
-  const isRare = ['A','S'].includes(gate.rank);
-  const isBoth = gate.currency === 'both' || ['B','A','S'].includes(gate.rank);
+  const isRare = ['A','S','SS'].includes(gate.rank);
+  const isBoth = gate.currency === 'both' || ['B','A','S','SS'].includes(gate.rank);
   const priceTxt = `${gate.purchasePrice.toLocaleString()} 💠 Nexus` + (isBoth ? ` + ${gate.manaPrice.toLocaleString()} 💎 Mana Stones` : '');
 
   const caption = [

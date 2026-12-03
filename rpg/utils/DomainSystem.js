@@ -726,9 +726,9 @@ function pvpArena(a, b) {
 function endPvpArena(a, b) { _pvpArenas.delete([String(a || ''), String(b || '')].sort().join('|')); }
 
 // Find the caller's live battle: { kind, arena, allies, enemies } or null.
-function findBattle(player, sender, db) {
+function findBattle(player, sender, db, chatId) {
   try {
-    if (player.pvpBattle && player.pvpBattle.opponentId) {
+    if (require('./PvpScope').inPvpHere(player, chatId)) {
       const opp = db.users[player.pvpBattle.opponentId];
       if (opp) return { kind: 'pvp', arena: pvpArena(sender, player.pvpBattle.opponentId), allies: [player], enemies: [opp] };
     }

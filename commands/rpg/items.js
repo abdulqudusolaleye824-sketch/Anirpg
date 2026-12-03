@@ -27,11 +27,10 @@ function getTypeEmoji(type, item = null) {
   return emojiMap[type] || '📦';
 }
 
-// Batch-48: move 1 unit of a counter/card-backed entry sender→target.
+// Batch-48: move up to `n` units (default 1) of a counter/card-backed entry sender→target.
 // Handles the energyPotions/manaPotions legacy split on BOTH sides.
-function transferSynthetic(sender, target, entry) {
-  const key = entry && entry._synthetic;
-  if (!key) return { ok: false, error: 'Not a transferable entry.' };
+// Owner (12-02): count-aware — moves min(n, available) units; used by counted gifts.
+function moveOneSynthetic(sender, target, key, entry) {
   if (String(key).startsWith('mat:')) {
     const mk = String(key).slice(4);
     if (!sender.materials) sender.materials = {};
@@ -61,6 +60,28 @@ function transferSynthetic(sender, target, entry) {
   target.inventory[tKey] = (target.inventory[tKey] || 0) + 1;
   if (key === 'healthPotions') target.inventory.lowerHealthPotions = (target.inventory.lowerHealthPotions || 0) + 1;
   return { ok: true };
+}
+function syntheticAvailable(sender, key) {
+  if (!sender || !key) return 0;
+  if (String(key).startsWith('mat:')) return Math.max(0, Math.floor(Number((sender.materials || {})[String(key).slice(4)]) || 0));
+  if (String(key).startsWith('card:')) return Math.max(0, Math.floor(Number((sender.cards || {})[String(key).slice(5)]) || 0));
+  const sKey = key === 'energyPotions' && sender.inventory && sender.inventory.energyPotions === undefined ? 'manaPotions' : key;
+  return Math.max(0, Math.floor(Number((sender.inventory || {})[sKey]) || 0));
+}
+function transferSynthetic(sender, target, entry, n = 1) {
+  const key = entry && entry._synthetic;
+  if (!key) return { ok: false, error: 'Not a transferable entry.' };
+  n = Math.max(1, Math.floor(Number(n) || 1));
+  const avail = syntheticAvailable(sender, key);
+  if (avail < 1) return { ok: false, error: `No ${entry.name} to send!` };
+  const total = Math.min(n, avail);
+  let moved = 0;
+  for (let i = 0; i < total; i++) {
+    const r = moveOneSynthetic(sender, target, key, entry);
+    if (!r || !r.ok) break;
+    moved++;
+  }
+  return { ok: moved > 0, moved, error: moved > 0 ? undefined : `No ${entry.name} to send!` };
 }
 
 // Shared builder — /items display, /equip use, /equip gift, /items give
@@ -153,30 +174,50 @@ module.exports = {
       if (!target) {
         return sock.sendMessage(chatId, { text: `❌ *${p.itemName}* could not be sent (recipient no longer registered). The item stays with you.` }, { quoted: msg });
       }
+      // Counter-backed gift (Rename Cards, mats, potions) — move the counters, not an item object.
+      if (p.synthetic) {
+        const _st = transferSynthetic(player, target, { name: p.itemName, rarity: p.rarity, _synthetic: p.synthetic }, p.count || 1);
+        if (!_st.ok) return sock.sendMessage(chatId, { text: `❌ ${(_st.error || 'Gift failed.')}` }, { quoted: msg });
+        saveDatabase();
+        const _sm = Math.max(1, _st.moved || 1);
+        return sock.sendMessage(chatId, {
+          text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\n` : `🎁 *ITEM SENT!*\n${UI.FREE_BAR}\n\n`) + `Sent *${p.itemName}* ×${_sm} to *${target.name}*!\n\nThey'll find it in their /inv.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${p.itemName}` : `\n${UI.upsell()}`),
+          mentions: [p.recipientId],
+        }, { quoted: msg });
+      }
       const _pool = player.inventory?.items || [];
       const _ix = _pool.findIndex(i => i.name === p.itemName && !i.isGear && (i.type || '').toLowerCase() !== 'gear');
       if (_ix === -1) {
         return sock.sendMessage(chatId, { text: `❌ *${p.itemName}* is no longer in your inventory — gift cancelled.` }, { quoted: msg });
       }
-      const _item = require('../../rpg/utils/RewardInventory').takeOne(_pool, _ix);
+      const _item = require('../../rpg/utils/RewardInventory').takeN(_pool, _ix, p.count || 1);
+      if (!_item) return sock.sendMessage(chatId, { text: `❌ *${p.itemName}* is no longer in your inventory — gift cancelled.` }, { quoted: msg });
       if (!target.inventory) target.inventory = {};
       if (!target.inventory.items) target.inventory.items = [];
       target.inventory.items.push({ ..._item, acquiredAt: Date.now() });
       saveDatabase();
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\nSent *${getTypeEmoji(_item.type)} ${_item.name}* to *${target.name}*!` : `🎁 Sent *${getTypeEmoji(_item.type)} ${_item.name}* to *${target.name}*!`) + `\n\nThey'll find it in their /inv (newest first).\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${_item.name}` : `\n${UI.upsell()}`)
+        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\nSent *${getTypeEmoji(_item.type)} ${_item.name}*${(_item.count || 1) > 1 ? ` ×${_item.count}` : ''} to *${target.name}*!` : `🎁 Sent *${getTypeEmoji(_item.type)} ${_item.name}*${(_item.count || 1) > 1 ? ` ×${_item.count}` : ''} to *${target.name}*!`) + `\n\nThey'll find it in their /inv (newest first).\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${_item.name}` : `\n${UI.upsell()}`)
       }, { quoted: msg });
     }
 
     // ── /items give <#> @user ────────────────────────────────
     if (args[0]?.toLowerCase() === 'give') {
       const itemNum = parseInt(args[1]);
+      // Owner (12-02): count is REQUIRED — no silent default. Gear always gifts ×1 silently; stackables split ×count (min with available).
+      let giveCount = null;
+      for (let i = 2; i < args.length; i++) { const t = String(args[i]); if (/^\d+$/.test(t.trim())) { giveCount = Math.floor(parseInt(t, 10)); break; } }
       const mentioned = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0]
                      || msg.message?.extendedTextMessage?.contextInfo?.participant;
 
       if (!itemNum || isNaN(itemNum)) {
         return sock.sendMessage(chatId, {
-          text: '❌ Usage: /items give <#> @user\nUse /items to see your list.'
+          text: '❌ Usage: /items give <#> @user <count>\nUse /items to see your list. (Stackables split ×count — gear always gifts ×1, silently.)'
+        }, { quoted: msg });
+      }
+      if (giveCount == null || giveCount < 1) {
+        return sock.sendMessage(chatId, {
+          text: '❌ Be explicit — how many? /items give <#> @user <count>\nExample: /items give 5 @user 3\n(Gear always gifts ×1, so any count works for it.)'
         }, { quoted: msg });
       }
       if (!mentioned) {
@@ -208,8 +249,7 @@ module.exports = {
       const selected = sorted[itemNum - 1];
       if (require('../../rpg/utils/RuneStones').isSoulbound(selected)) return sock.sendMessage(chatId, { text: `🔒 *${selected.name}* is soulbound — it cannot be given, traded or sold.` }, { quoted: msg }); // Push #96h-z20
 
-      // Batch-48: counter/card items transfer 1 unit (sender→recipient).
-      // Everything is transferable now — no more "bound supply".
+      // Batch-48: counter/card items transfer (sender→recipient) — count honored.
       if (selected._synthetic) {
         // Push #47: synthetic (counted) items bypassed the PRO epic+ confirm —
         // same rule, same prompt, since these can be epic/legendary too.
@@ -217,15 +257,17 @@ module.exports = {
           return require('../../rpg/utils/GiftConfirm').offer(sock, chatId, msg, sender, {
             item: { name: selected.name, rarity: selected.rarity },
             recipientId: mentioned, recipientName: target.name || 'them', cmd: '/items', itemNum,
+            count: giveCount, synthetic: selected._synthetic,
           });
         }
-        const _t = transferSynthetic(player, target, selected);
+        const _t = transferSynthetic(player, target, selected, giveCount);
         if (!_t.ok) {
           return sock.sendMessage(chatId, { text: `❌ ${(_t.error || 'Transfer failed.')}` }, { quoted: msg });
         }
         saveDatabase();
+        const _mv = Math.max(1, _t.moved || 1);
         return sock.sendMessage(chatId, {
-          text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\n` : `🎁 *ITEM SENT!*\n${UI.FREE_BAR}\n\n`) + `${getTypeEmoji(selected.type)} *${selected.name}* ×1 → *${target.name}*!\n\nThey'll find it in their /inv.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${selected.name}` : `\n${UI.upsell()}`),
+          text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\n` : `🎁 *ITEM SENT!*\n${UI.FREE_BAR}\n\n`) + `${getTypeEmoji(selected.type)} *${selected.name}* ×${_mv} → *${target.name}*!\n\nThey'll find it in their /inv.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${selected.name}` : `\n${UI.upsell()}`),
           mentions: [mentioned],
         }, { quoted: msg });
       }
@@ -250,12 +292,15 @@ module.exports = {
       }
       // PRO epic-and-up gifts need an explicit confirmation (batch-22).
       const _giveItem = allItems[idx];
+      const _giveIsGearish = (it) => it && (it.isGear || it.isWeapon || ['gear', 'weapon', 'armor', 'accessory'].includes(String(it.type || '').toLowerCase()));
+      const _giveN = _giveIsGearish(_giveItem) ? 1 : giveCount; // gear stays ×1, silently
       if (require('../../rpg/utils/GiftConfirm').needsConfirm(pro, _giveItem.rarity)) {
         return require('../../rpg/utils/GiftConfirm').offer(sock, chatId, msg, sender, {
           item: _giveItem, recipientId: mentioned, recipientName: target.name || 'them', cmd: '/items', itemNum,
+          count: _giveN,
         });
       }
-      const item = require('../../rpg/utils/RewardInventory').takeOne(allItems, idx);
+      const item = require('../../rpg/utils/RewardInventory').takeN(allItems, idx, _giveN);
 
       // Add to target
       if (!target.inventory) target.inventory = {};
@@ -265,7 +310,7 @@ module.exports = {
       saveDatabase();
 
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\nSent *${getTypeEmoji(item.type)} ${item.name}* to *${target.name}*!` : `🎁 Sent *${getTypeEmoji(item.type)} ${item.name}* to *${target.name}*!`) + `\n\nThey'll find it in their /inv (newest first).\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${item.name}` : `\n${UI.upsell()}`)
+        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM SENT!* 💎\n${UI.PRO_BAR}\n\nSent *${getTypeEmoji(item.type)} ${item.name}*${(item.count || 1) > 1 ? ` ×${item.count}` : ''} to *${target.name}*!` : `🎁 Sent *${getTypeEmoji(item.type)} ${item.name}*${(item.count || 1) > 1 ? ` ×${item.count}` : ''} to *${target.name}*!`) + `\n\nThey'll find it in their /inv (newest first).\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO GIFT* — sent ${item.name}` : `\n${UI.upsell()}`)
       }, { quoted: msg });
     }
 
@@ -290,7 +335,7 @@ module.exports = {
 
     message += `\n${FRAME}\n`;
     message += `📌 /equip use <#> — use an item\n`;
-    message += `📌 /items give <#> @user — gift an item\n`;
+    message += `📌 /items give <#> @user <count> — gift an item (stackables split ×count; gear ×1)\n`;
     message += `📌 /inv — everything, newest first\n`;
     message += FRAME + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — ${sorted.length} item types` : `\n${UI.upsell()}`);
 

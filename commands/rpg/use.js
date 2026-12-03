@@ -8,7 +8,7 @@
 //   /use higher       — use Higher Health Potion (50% HP)
 //   /use heal         — use highest available Health Potion
 //   /use energy       — use an Energy Potion
-//   /use senzu        — Senzu Bean: +75% max Ki, usable even mid-battle
+//   /use senzu        — Senzu Bean: +75% max HP & Ki instantly (once per battle, 10-min cooldown)
 //   /use revive       — use a Revive Token
 //   /use GVC --gold   — use Gold Guild Victory Card
 // ═══════════════════════════════════════════════════════════════
@@ -45,26 +45,41 @@ module.exports = {
     const action   = args[0]?.toLowerCase();
 
     // ═══════════════════════════════════════
-    // 🥝 USE SENZU BEAN — energy regen, even in battle (DJO revamp)
+    // 🥝 USE SENZU BEAN — owner (12-02): +75% max HP AND +75% max Ki, INSTANTLY.
+    // Once per battle (per fight) and once per 10 minutes per hunter.
     // ═══════════════════════════════════════
     if (action === 'senzu' || action === 'senzubean' || action === 'senzu-bean') {
       const inv = player.inventory;
       const beanItems = (inv.items || []).filter(i => i && /senzu/i.test(String(i.name || '')));
       const beans = (inv.senzuBeans || 0) + beanItems.reduce((n, i) => n + Math.max(1, Number(i.count || i.qty || i.quantity || 1)), 0);
       if (beans <= 0) {
-        return sock.sendMessage(chatId, { text: '❌ You have no Senzu Beans!\n\n🥝 Senzu Beans restore 75% of max Ki, even mid-battle.\nAsk an owner — drops/shop coming later.' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: '❌ You have no Senzu Beans!\n\n🥝 Senzu Beans restore 75% of max HP and 75% of max Ki, instantly — once per battle, at most once every 10 minutes.\nSaiyans receive them in /daily.' }, { quoted: msg });
+      }
+      const _now = Date.now();
+      const _coolLeft = Math.max(0, 10 * 60 * 1000 - (Number(player.senzuUsedAt) || 0));
+      if (Number(player.senzuUsedAt) && _coolLeft > 0) {
+        const _min = Math.ceil(_coolLeft / 60000);
+        return sock.sendMessage(chatId, { text: `❌ Senzu Beans need time to settle — you can eat another in *${_min} min*.` }, { quoted: msg });
+      }
+      const _inBattle = (() => { try { return !!checkInBattle(player, db, chatId); } catch (e) { return false; } })();
+      if (_inBattle && player.senzuUsedFight) {
+        return sock.sendMessage(chatId, { text: '❌ You already ate your Senzu Bean THIS battle — once per battle.' }, { quoted: msg });
       }
       if ((inv.senzuBeans || 0) > 0) { inv.senzuBeans--; }
       else if (beanItems.length) {
         const bi = beanItems[0]; const qty = Math.max(1, Number(bi.count || bi.qty || bi.quantity || 1));
         if (qty > 1) { bi.count = qty - 1; } else { const idx = (inv.items || []).indexOf(bi); if (idx >= 0) inv.items.splice(idx, 1); }
       }
-      const _mx = Number(player.stats?.maxEnergy) || 100;
-      const _before = Number(player.stats?.energy) || 0;
-      const _gain = Math.max(1, Math.ceil(_mx * 0.75));
-      player.stats.energy = Math.min(_mx, _before + _gain);
+      const _mxE = Number(player.stats?.maxEnergy) || 100;
+      const _mxH = _effMax(player);
+      const _beforeE = Number(player.stats?.energy) || 0;
+      const _beforeH = Number(player.stats?.hp) || 0;
+      player.stats.energy = Math.min(_mxE, _beforeE + Math.max(1, Math.ceil(_mxE * 0.75)));
+      player.stats.hp = Math.min(_mxH, _beforeH + Math.max(1, Math.ceil(_mxH * 0.75)));
+      player.senzuUsedAt = _now;
+      if (_inBattle) player.senzuUsedFight = true;
       saveDatabase();
-      return sock.sendMessage(chatId, { text: `${FRAME}\n🥝 *SENZU BEAN!*\n${FRAME}\n+${player.stats.energy - _before} ${player.energyType || 'Ki'} → ${player.stats.energy}/${_mx}\n${player.energyColor || '🟡'} The bean hums — Ki surges back to 75%, right in the middle of the fight.` }, { quoted: msg });
+      return sock.sendMessage(chatId, { text: `${FRAME}\n🥝 *SENZU BEAN!*\n${FRAME}\n❤️ +${player.stats.hp - _beforeH} HP → ${player.stats.hp}/${_mxH}\n${player.energyColor || '🟡'} +${player.stats.energy - _beforeE} ${player.energyType || 'Ki'} → ${player.stats.energy}/${_mxE}\nThe bean hums — wounds close, Ki floods back.${_inBattle ? '\n*Once per battle.*' : ''}\n(You can eat another in 10 minutes.)` }, { quoted: msg });
     }
 
     // ═══════════════════════════════════════
@@ -180,7 +195,7 @@ module.exports = {
       const silverCards = player.inventory.cards?.gvc_silver || 0;
       const bronzeCards = player.inventory.cards?.gvc_bronze || 0;
 
-      const currentBattle = checkInBattle(player, db);
+      const currentBattle = checkInBattle(player, db, chatId);
       let battleStatus = '\n✅ Available anytime\n';
       if (currentBattle) {
         if (currentBattle.type === 'pvp') battleStatus = '\n⚠️ *IN PVP BATTLE* - Health potions deal damage to opponent!\n';
@@ -209,7 +224,7 @@ ${FRAME}
 /use medium        - Use Medium HP Potion (25% HP)
 /use higher        - Use Higher HP Potion (50% HP)
 /use heal          - Use highest available HP Potion
-/use senzu         - Use a Senzu Bean (+75% Ki, even in battle)
+/use senzu         - Use a Senzu Bean (+75% HP & Ki · once per battle · 10-min cooldown)
 /use energy        - Show energy regen status (potions scrapped)
 /use revive        - Use Revive Token
 /use GVC --gold    - Gold Victory Card (150k Nexus + 30k MS + 2× GP 3d)
@@ -258,7 +273,7 @@ ${FRAME}`;
       const tierName = chosenTier === 'lower' ? 'Lower Health Potion' : chosenTier === 'medium' ? 'Medium Health Potion' : 'Higher Health Potion';
       const tierEmoji = chosenTier === 'lower' ? '🩹' : chosenTier === 'medium' ? '🧪' : '🍷';
 
-      const inBattleInfo = checkInBattle(player, db);
+      const inBattleInfo = checkInBattle(player, db, chatId);
 
       // ── GATE RAID POTION CHECK (PARTY CAP: MAX 5) ─────────────
       if (inBattleInfo?.type === 'gateraid') {
@@ -284,7 +299,7 @@ ${FRAME}`;
         try { require('../../rpg/utils/QuestDispatcher').trackBattleHeal(player, db, sock, sender, chatId); } catch (e) {} // Push #97 (BUG-011)
 
         // Find PvP target
-        const pvpState = player.pvpBattle || Object.values(db.pendingChallenges || {}).find(c => c.active && (c.challenger === sender || c.target === sender));
+        const pvpState = (require('../../rpg/utils/PvpScope').inPvpHere(player, chatId) ? player.pvpBattle : null) || Object.values(db.pendingChallenges || {}).find(c => c.active && (c.challenger === sender || c.target === sender));
         const opponentId = pvpState ? (pvpState.challenger === sender ? pvpState.target : pvpState.challenger) : null;
         const opponent = opponentId ? db.users[opponentId] : null;
 
@@ -446,7 +461,7 @@ ${FRAME}`;
         return;
       }
 
-      const inBattleInfo = checkInBattle(player, db);
+      const inBattleInfo = checkInBattle(player, db, chatId);
 
       // ── GATE RAID REVIVE CHECK (PARTY CAP: MAX 1 PER RAID) ──────
       if (inBattleInfo?.type === 'gateraid') {

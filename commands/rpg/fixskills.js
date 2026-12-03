@@ -15,7 +15,7 @@
 
 const LevelUpManager = require('../../rpg/utils/LevelUpManager');
 const SkillCatalog = require('../../rpg/utils/SkillCatalog');
-const { fixAllocations, getMaxAllocations, STAT_CONFIG } = require('../../rpg/utils/StatAllocationSystem');
+const { fixAllocations, STAT_CONFIG } = require('../../rpg/utils/StatAllocationSystem');
 const { OWNER_JID, COOWNER_JID } = require('../../utils/constants');
 
 // player.class is a STRING in the current schema and an OBJECT in old docs.
@@ -74,14 +74,10 @@ module.exports = {
     // SkillDescriptions-driven schedule.
     const legacyGranted = roster.length ? 0 : LevelUpManager.grantMissingSkills(player);
 
-    // ── 2️⃣ Fix stat allocation caps for the current level ──────────────
-    const { refunded, log: allocLog } = fixAllocations(player);
+    // ── 2️⃣ Allocations are always legal now (caps removed 12-02) ───────
+    try { fixAllocations(player); } catch (e) {} // kept for old callers — nothing to refund
 
-    const level = player.level || 1;
-    const capLines = Object.entries(STAT_CONFIG).map(([stat, cfg]) => {
-      const current = player.statAllocations?.[stat] || 0;
-      return `  ${cfg.emoji} ${cfg.name}: ${current}/${getMaxAllocations(stat, level)}`;
-    }).join('\n');
+    const allocSection = `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n✅ ALLOCATIONS\nNo stat caps anymore — ${Object.entries(STAT_CONFIG).map(([stat, cfg]) => `${cfg.emoji}${player.statAllocations?.[stat] || 0}`).join(' ')}\nEvery point stays where it was invested.`;
 
     saveDatabase();
 
@@ -92,9 +88,7 @@ module.exports = {
       locked: (player.skills?.locked || []).length,
     };
 
-    const allocSection = refunded > 0
-      ? `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🔧 ALLOCATION FIXES\n${allocLog.join('\n')}\n💎 Total UP Refunded: ${refunded}`
-      : `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n✅ ALLOCATION CAPS (Lv.${level})\n${capLines}\n✅ All caps are correct for your level!`;
+    const level = player.level || 1;
 
     const message = [
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,

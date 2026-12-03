@@ -38,8 +38,7 @@ function playerDamage(player, skillName = null, target = null) {
   // raid strike too — they only reached PvP/pattern maths before. Kill stacks
   // (Devourer) add flat ATK.
   let _tbAtk = 0; try { _tbAtk = require('../utils/UnifiedCombat').tempBuffPct(player, 'atk'); } catch (e) {}
-  const _zenkaiRaidPct = (() => { try { return require('../utils/SaiyanSystem').isSaiyan(player) ? 1 : 0; } catch(e) { return 0; } })();
-  const atk = Math.floor(((player.stats?.atk || 10) + _gearAtkGR + (player.weapon?.attack || player.weapon?.bonus || 0) + (_pm74.atkFlat || 0)) * (1 + (_pm74.atk || 0) / 100) * ((_pm74.formAtk) || 1) * (1 + Math.max(-90, _tbAtk) / 100) * (1+require('../utils/UnifiedCombat').tempBuffPct(player,'damage')/100) * (1 + _zenkaiRaidPct/100) * _gift * _auraGR.atk);
+  const atk = Math.floor(((player.stats?.atk || 10) + _gearAtkGR + (player.weapon?.attack || player.weapon?.bonus || 0) + (_pm74.atkFlat || 0)) * (1 + (_pm74.atk || 0) / 100) * ((_pm74.formAtk) || 1) * (1 + Math.max(-90, _tbAtk) / 100) * (1+require('../utils/UnifiedCombat').tempBuffPct(player,'damage')/100) * _gift * _auraGR.atk);
   let magicPower = player.stats?.magicPower || 0; try { magicPower = require('../utils/GearSystem').effectiveMagicPower(player); } catch (e) {} // Push #102h (BUG-081)
   if (skillName) {
     // SkillCatalog: name / prefix / number, equipped OR library, and it tells
@@ -499,8 +498,8 @@ function resolveCode(code, db = null) {
     const _terrainId = keyData.terrain || null; // Push #97: restored below once the theme is known
     try {
       const { MONSTER_DROPS } = require('../data/MonsterDrops');
-      const pool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].monsters) || MONSTER_DROPS['E'].monsters;
-      const bossPool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].bosses) || MONSTER_DROPS['E'].bosses;
+      const pool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].monsters) || (rank === 'SS' && MONSTER_DROPS['S'] ? MONSTER_DROPS['S'].monsters : MONSTER_DROPS['E'].monsters);
+      const bossPool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].bosses) || (rank === 'SS' && MONSTER_DROPS['S'] ? MONSTER_DROPS['S'].bosses : MONSTER_DROPS['E'].bosses);
       const _themed = GateManager.pickGateTheme(rank, bossPool); // Push #88t
       const bossData = _themed.boss;
       // Push #71: same bestiary/strength builder as spawnGate.
@@ -903,6 +902,7 @@ function enter(sender, name, key, keyData, gate, db) {
     raid.mode = 'solo';
     raid.leader = sender;
     raid.status = 'active'; raid.lastTurnAt = Date.now(); // Push #88q
+    var _ssSolo = maybeWarpToSSGate(gate, keyData, db); // 12-02: weekly SS warp
     try { ensureMonsters(gate); } catch (e) {} // Push #103k-d
     gate.raidStarted = true;
     raid.startedAt = Date.now();
@@ -919,7 +919,7 @@ function enter(sender, name, key, keyData, gate, db) {
     // Push #80: solo raids are calibrated too (they never were → monsters
     // ignored the hunter's strength and the severity label was a stale roll).
     try { calibrateToParty(gate, raid, db); } catch (e) { console.error('calibrateToParty(solo):', e.message); }
-    return { ok: true, mode: 'solo', raid, rel };
+    return { ok: true, mode: 'solo', raid, rel, ssNote: _ssSolo || null };
   }
 
   // Push #88w: a fallen hunter cannot re-enter an ACTIVE raid via affiliation.
@@ -983,6 +983,7 @@ function start(sender, keyData, gate, db) {
   raid.status = 'active'; raid.lastTurnAt = Date.now(); // Push #88q
   raid.startedAt = Date.now();
   gate.raidStarted = true;
+  const _ssParty = maybeWarpToSSGate(gate, keyData, db); // 12-02: weekly SS warp — monsters built for SS
   try { ensureMonsters(gate); } catch (e) { console.error('ensureMonsters:', e.message); } // Push #103k-d: roll the beasts now
   try { require('../utils/CombatReset').clearParty(db, raid.members); } catch (e) {} // Push #92: no statuses/buffs/recoil carry in
   // Push #74: monster SEVERITY is calibrated to the party, not random.
@@ -999,6 +1000,7 @@ function start(sender, keyData, gate, db) {
   // Push #96d: hidden rolls — the gate may EVOLVE into a Red Gate (sealed: nobody enters or
   // leaves), may hide a second dungeon behind its boss, and a stronger beast may leak in.
   const notes = [];
+  if (typeof _ssParty !== 'undefined' && _ssParty) notes.push(_ssParty); // SS tear-open first
   try { const T = require('../data/Terrains'); if (!gate.terrain) gate.terrain = T.pickFor(gate.theme || null).id; const _tt = T.entryText(gate.terrain, gate.monsters, GateManager.monsterFamily); if (_tt) notes.push(_tt); } catch (e) {} // Push #97: terrain stated at entry
   // 10-30 (owner): UNDERSTAFFED PARTY (<3 raiders) — 90%: the gate turns RED, hides a DOUBLE dungeon, THREE
   // leaks are planted and every beast is silently ×4 (+300%). Nothing in chat says why; the System warned them.
@@ -1060,6 +1062,62 @@ function sealedReason(gate) {
   if (gate.redGate) return '🟥 *RED GATE* — the entrance is sealed: nobody can enter or leave until the gate is cleared.';
   return null;
 }
+// ── Owner (12-02): SS GATES — the sealed rift. ─────────────────────────────
+// One ordinary S-rank gate per dungeon GC per ISO week WARPS into a full SS
+// gate the moment its party/solo raid launches. SS monsters are exactly 50%
+// stronger than the S beasts they replace (stats ×1.5, and the SS gate rank in
+// GateManager doubles the monsterRange / boss pool). The roll is per party
+// launch — at most ONE S gate per GC per week tears open. Not on the spawn
+// table, not buyable, not predictable.
+const SS_WARP_X = 1.5;
+const SS_WARP_TEXT = '🟣 *THE GATE TEARS OPEN.*\nThe air splits — the dungeon rewrites itself mid-launch. What sat sealed behind the S-rank light breaks loose as an *SS-RANK GATE*.\nMonsters are exactly *50% stronger*. The Association will hear of this.';
+function isoWeekKey(ts = Date.now()) {
+  const d = new Date(ts); d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); // nearest Thursday
+  const week1 = new Date(d.getFullYear(), 0, 4);
+  return `${d.getFullYear()}-W${String(1 + Math.round(((d - week1) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7)).padStart(2, '0')}`;
+}
+function ssWarpMeta(db, chatId) {
+  if (!db || !chatId) return null;
+  try { db.gateSpawnMeta = db.gateSpawnMeta || {}; const m = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {}; return m; } catch (e) { return null; }
+}
+// Warps an S gate into SS exactly once per GC per ISO week. Returns the announce
+// text, or null when no warp happens. Safe to call in solo & party launches —
+// gate.ssWarped makes it idempotent per gate, the meta map caps it weekly.
+function maybeWarpToSSGate(gate, keyData, db) {
+  if (!gate || gate.ssWarped || String(gate.rank || '').toUpperCase() !== 'S') return null;
+  const chatId = (keyData && (keyData.dungeonChatId || keyData.spawnChatId)) || gate.chatId || null;
+  const meta = ssWarpMeta(db, chatId);
+  const week = isoWeekKey();
+  if (meta && meta.ssWarpWeek === week) return null; // already tore open one S gate this week in this GC
+  // The weekly roll — an S gate that gets launched this week in a GC with no SS break yet tears open.
+  if (meta) meta.ssWarpWeek = week;
+  gate.rank = 'SS'; gate.ssWarped = true;
+  gate.rankData = GATE_RANKS['SS'] || gate.rankData;
+  const x = SS_WARP_X;
+  try {
+    for (const m of gate.monsters || []) {
+      if (m._base) { m._base.hp = Math.max(1, Math.floor(m._base.hp * x)); m._base.atk = Math.max(1, Math.floor(m._base.atk * x)); m._base.def = Math.max(0, Math.floor(m._base.def * x)); if (m._base.speed) m._base.speed = Math.max(1, Math.round(m._base.speed * x)); }
+      if (Number.isFinite(m.maxHp)) m.maxHp = Math.floor(m.maxHp * x);
+      if (Number.isFinite(m.hp)) m.hp = m.maxHp || m.hp * x | 0;
+      if (Number.isFinite(m.atk)) m.atk = Math.floor(m.atk * x);
+      if (Number.isFinite(m.def)) m.def = Math.floor(m.def * x);
+      if (Number.isFinite(m.speed)) m.speed = Math.max(1, Math.round(m.speed * x));
+    }
+    if (gate.boss) {
+      if (gate.boss._base) { gate.boss._base.hp = Math.floor(gate.boss._base.hp * x); gate.boss._base.atk = Math.max(1, Math.floor((gate.boss._base.atk || 1) * x)); gate.boss._base.def = Math.max(0, Math.floor((gate.boss._base.def || 0) * x)); if (gate.boss._base.speed) gate.boss._base.speed = Math.round(gate.boss._base.speed * x); }
+      if (Number.isFinite(gate.boss.maxHp)) { gate.boss.maxHp = Math.floor(gate.boss.maxHp * x); gate.boss.hp = gate.boss.maxHp; }
+      if (Number.isFinite(gate.boss.hp) && Number.isFinite(gate.boss.maxHp)) gate.boss.hp = gate.boss.maxHp;
+      if (Number.isFinite(gate.boss.atk)) gate.boss.atk = Math.floor(gate.boss.atk * x);
+      if (Number.isFinite(gate.boss.def)) gate.boss.def = Math.floor(gate.boss.def * x);
+    }
+    // If monsters haven't been built yet (monstersPending) ensureMonsters() will build
+    // them from the SS tables — nothing more to do.
+    if (!gate.monstersPending && Array.isArray(gate.monsters) && gate.monsters.length) { try { applyMonsterScaling(gate); } catch (e) {} }
+  } catch (e) { console.error('maybeWarpToSSGate scale:', e.message); }
+  return SS_WARP_TEXT;
+}
+
 // Push #97: LEAKS are SILENT. A leaked beast walks the floor wearing the body of a native monster (its real
 // name, its real HP) — nothing in chat says "leak". The moment it SURVIVES or EVADES a hunter's strike it
 // MORPHS: "the beast morphs into an A-Rank leak" — new name, full leak HP/ATK/DEF. Most leaks (85%) slip the
@@ -1146,7 +1204,7 @@ function evolveDouble(gate, db) {
   let bossName = 'Gate Warden', bossData = null, themed = null;
   try {
     const { MONSTER_DROPS } = require('../data/MonsterDrops');
-    const bossPool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].bosses) || [];
+    const bossPool = (MONSTER_DROPS[rank] && MONSTER_DROPS[rank].bosses) || (rank === 'SS' && MONSTER_DROPS['S'] ? MONSTER_DROPS['S'].bosses : []);
     themed = GateManager.pickGateTheme(rank, bossPool); bossData = themed.boss; bossName = bossData.name;
   } catch (e) {}
   const strengthPct = GateManager.rollGateStrength();
@@ -1191,7 +1249,7 @@ function grantDoubleBoxes(gate, db) {
 //   face stronger monsters, weak parties get a fair fight.
 // LUCK: each member with an active Luck Potion / luck stat shaves severity
 // (max −15% total). The result is shown on the raid-start card.
-const RANK_EXPECTED_POWER = { E: 1500, D: 3500, C: 7000, B: 14000, A: 28000, S: 55000 };
+const RANK_EXPECTED_POWER = { E: 1500, D: 3500, C: 7000, B: 14000, A: 28000, S: 55000, SS: 82500 };
 function partyLuck(raid, db) {
   let luck = 0;
   for (const m of raid.members || []) {
@@ -1477,7 +1535,8 @@ function supportCast(caster, casterJid, target, targetJid, skillName, gate, db, 
   const SC = require('../utils/SkillCatalog');
   const res = SC.resolveSkill(caster, skillName, { allowLibrary: true });
   if (!res.ok) return { ok: false, error: res.error };
-  const skill = res.skill, entry = res.entry || skill;
+  const skill = res.skill; let entry = res.entry || skill;
+  try { const _SS = require('../utils/SaiyanSystem'); if (_SS.isSaiyan(caster) && entry) entry = _SS.prepareSkillEntry(entry, caster); } catch (e) {} // 12-02: Zenkai Surge etc. keep their dynamic contract in raid support casts
   const type = String(entry.type || skill.type || '').toLowerCase();
   const isHeal = type === 'heal' || Number(entry.healingPct) > 0;
   const isBuff = type === 'buff' || (entry.buffs || []).length > 0;
@@ -1921,15 +1980,16 @@ function clearGate(gate, key, keyData, db, saveDatabase, opts = {}) {
 
       // Down hunters get nothing at all: no recovery, no XP, no pass XP.
       if (_wasAlive) {
+        // Owner (12-02): Saiyan ZENKAI is credited on the HP the hunter ACTUALLY survived with —
+        // endCombat must run BEFORE the +50% raid recovery tops them up, or a Saiyan at 10% HP
+        // ends the raid at 60% and Zenkai never ticks.
+        if (RegenMgr) RegenMgr.endCombat(p);
         let maxHp = p.stats.maxHp || 100; try { maxHp = require('../utils/GearSystem').effectiveMaxHp(p); } catch (e) {} // Push #102h (BUG-077): cap at EFFECTIVE max — base max was slashing geared hunters to ~15%
         p.stats.hp = Math.min(maxHp, Math.max(0, p.stats.hp || 0) + Math.floor(maxHp * 0.5));
         if (p.stats.maxEnergy) {
           p.stats.energy = Math.min(p.stats.maxEnergy, Math.max(0, p.stats.energy || 0) + Math.floor(p.stats.maxEnergy * 0.5));
         }
         if (p.dungeonCooldown) p.dungeonCooldown = 0;
-        // Recovery stops here. Rank regen resumes after the short lock window
-        // instead of dumping a full heal the instant the raid ends.
-        if (RegenMgr) RegenMgr.endCombat(p);
         try { require('../utils/Summons').clear(p); } catch (e) {} // Push #103b
         recovered++;
 

@@ -78,7 +78,7 @@ module.exports = {
     const pro = UI.isPro(player);
     const FRAME = pro ? UI.PRO_BAR : UI.FREE_BAR;
 
-    if (checkInBattle(player, db)) {
+    if (checkInBattle(player, db, chatId)) {
       return sock.sendMessage(chatId, { text: '❌ You cannot access the shop while in battle!' }, { quoted: msg });
     }
 

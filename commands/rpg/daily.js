@@ -167,6 +167,18 @@ module.exports = {
 
     // Push #84: Pro daily — 50% chance (Push #88q, was 80%) of a 🛠️ Mending Stone (not guaranteed;
     // the other 20% leaves room for nothing extra).
+    // Owner (12-02): Saiyan Warriors also receive 0–10 Senzu Beans.
+    let _senzu = 0;
+    try {
+      const _isSaiyan = /^saiyan warrior$/i.test(String((player.class && typeof player.class === 'object' ? player.class.name : player.class) || player.classBase || ''));
+      if (_isSaiyan) {
+        _senzu = Math.floor(Math.random() * 11); // 0..10
+        if (_senzu > 0) {
+          if (!player.inventory) player.inventory = {};
+          player.inventory.senzuBeans = (Number(player.inventory.senzuBeans) || 0) + _senzu;
+        }
+      }
+    } catch (e) {}
     let _proMend = false;
     if (isProDaily && Math.random() < 0.50) {
       try {
@@ -200,6 +212,7 @@ module.exports = {
       `💎 +${finalCrystals} Mana Stones${isProDaily ? ' (2×)' : ''}`,
       `✨ +${finalXp} XP${seasonXpMult>1?' ('+seasonXpMult+'× '+SeasonManager.getActiveEvent()?.emoji+')':''}${isProDaily ? ' (2×)' : ''}`,
       ...(_proMend ? [`🛠️ +1 *Mending Stone* — 🌟 PRO drop (50%)`] : (isProDaily ? [`🛠️ No Mending Stone today (50% PRO drop)`] : [])),
+      ...(_senzu > 0 ? [`🥝 +${_senzu} *Senzu Bean${_senzu === 1 ? '' : 's'}* — Saiyan heritage`] : []),
     ];
 
     if (milestone) {

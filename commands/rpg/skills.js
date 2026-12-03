@@ -85,8 +85,10 @@ function fmtSkillLine(skill, idx, player, compact=false) {
   const bar = skillLevelBar(lv, max);
   const prefix = idx !== undefined ? `${idx+1}. ` : '';
   let _sup = null; try { _sup = _SCk.supportLabel(player, skill); } catch (e) {} // Fix (10-30, BUG-235): buffs/heals show their effect, not "dmg"
+  let _trn = null; try { _trn = require('../../rpg/utils/SaiyanSystem').transformSkillNote(skill, player); } catch (e) {} // 12-02: transformation skills show form ATK / Max HP / upkeep-discount, not "dmg"
+  if (_trn) _sup = `✨ ${_trn}`;
   if (compact) {
-    return `${prefix}*${skill.name}* [Lv${lv}/${max}] ${bar} · ${kindTagOf(skill)}\n   ${_sup ? _sup : `💥${bonuses.damage}`} | ${player.energyColor||'💙'}${realCost(skill, player)} | ⏰${bonuses.cooldown}t\n`;
+    return `${prefix}*${skill.name}* [Lv${lv}/${max}] ${bar} · ${kindTagOf(skill)}\n   ${_trn ? `✨ ${_trn}` : `${_sup ? _sup : `💥${bonuses.damage}`}`} | ${player.energyColor||'💙'}${realCost(skill, player)} | ⏰${bonuses.cooldown}t\n`;
   }
   return `${prefix}*${skill.name}*\nLv ${lv}/${max}: ${bar}\n${_sup ? _sup : `💥 DMG: ${bonuses.damage}`} | ${player.energyColor||'💙'} ${realCost(skill, player)} | ⏰ ${bonuses.cooldown}t\n`;
 }
@@ -200,10 +202,13 @@ module.exports = {
       let txt = pro ? `${UI.PRO_BAR}\n🔮 *${skill.name}* 💎\n${UI.PRO_BAR}\n` : `🔮 *${skill.name}*\n${UI.FREE_BAR}\n`;
       txt += `🏷️ ${kindTagOf(skill)}${skill.rankReq ? ` · ${skill.rankReq}-Rank` : ''}\n${info?.description || 'A powerful skill.'}\n\n`;
       txt += `📊 STATS (Level ${lv}/${max})\n${bar}\n`;
+      { let _trn2 = null; try { _trn2 = require('../../rpg/utils/SaiyanSystem').transformSkillNote(skill, player); } catch (e) {} if (_trn2) txt += `🔁 ${_trn2}\n`; }
       if (isHealerHealSkill(player, skill)) txt += `${healerUpgradeLine(skill)}\n`; else { let _sup2 = null; try { _sup2 = _SCk.supportLabel(player, skill); } catch (e) {} txt += _sup2 ? `✨ Effect: ${_sup2}\n` : `💥 Damage: ${bonuses.damage}\n`; }
       txt += `${player.energyColor||'💙'} Cost: ${realCost(skill, player)} ${player.energyType||'Energy'}\n`;
       txt += `⏰ Cooldown: ${bonuses.cooldown}t\n`;
-      if (lv > 1) txt += isHealerHealSkill(player, skill) ? `⬆️ Level bonus: −${require('../../rpg/utils/HealerBacklash').reductionPct(lv)}% backlash · cost ×${bonuses.costMult.toFixed(2)}\n` : `⬆️ Level bonus: +${Math.round((bonuses.dmgMult-1)*100)}% DMG · cost ×${bonuses.costMult.toFixed(2)} (stronger casts drain more)\n`;
+      { const _trn3 = (() => { try { return require('../../rpg/utils/SaiyanSystem').transformSkillNote(skill, player); } catch (e) { return null; } })();
+        if (_trn3) { try { const _f = require('../../rpg/utils/SaiyanSystem').findForm(skill.formName || skill.name); const _up = _f ? require('../../rpg/utils/SaiyanSystem').upkeepFor(_f, lv) : null; txt += `⬆️ Level bonus: form ATK +25%/Lv (×${(1 + 0.25 * (lv - 1)).toFixed(2)} total) · upkeep −20%/Lv (now ${_up != null ? _up : '?'} Ki/action)\n`; } catch (e) {} }
+        else if (lv > 1) txt += isHealerHealSkill(player, skill) ? `⬆️ Level bonus: −${require('../../rpg/utils/HealerBacklash').reductionPct(lv)}% backlash · cost ×${bonuses.costMult.toFixed(2)}\n` : `⬆️ Level bonus: +${Math.round((bonuses.dmgMult-1)*100)}% DMG · cost ×${bonuses.costMult.toFixed(2)} (stronger casts drain more)\n`; }
       if (info?.effect) txt += `\n💡 EFFECTS:\n${info.effect}\n`;
       // Push #97: what the skill REALLY does at its current level (support numbers grow with every upgrade).
       try { const _r = _SCk && _SCk.resolveSkill ? _SCk.resolveSkill(player, skill.name) : null; const _e = _r && _r.ok ? _r.entry : null; const _L = _e ? (_e.effectScaled || _SCk.scaledSummary(_e)) : []; if (_L.length) txt += `\n📐 AT LEVEL ${lv}${lv > 1 ? ` (×${(_SCk.supportMult(lv)).toFixed(2)} support · +${Math.round((lv - 1) * 12)}% damage)` : ''}:\n${_L.join('\n')}\n`; } catch (e) {}

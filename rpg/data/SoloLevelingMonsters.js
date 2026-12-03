@@ -651,4 +651,8 @@ function pickForStrength(rank, strengthPct = 100) {
   return weighted[Math.floor(Math.random() * weighted.length)] || list[0];
 }
 
+// Owner (12-02): SS gates draw on the S beast pool — the rank's stat tables and
+// warp scaling provide the uplift, not new monsters.
+SL_MONSTERS.SS = SL_MONSTERS.S;
+
 module.exports = { SL_MONSTERS, SL_MATERIALS, SL_BY_NAME, ROLE_PROFILE, pickForStrength };

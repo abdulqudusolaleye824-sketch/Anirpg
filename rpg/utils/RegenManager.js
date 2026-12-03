@@ -21,7 +21,7 @@
 const STALE_SOLO_MS = 45 * 60e3, STALE_PVP_MS = 30 * 60e3, STALE_RAID_MS = 3 * 3600e3;
 function _age(rec) { if (!rec || typeof rec !== 'object') return 0; const t = Number(rec.lastActionAt || rec.lastTurnAt || rec.updatedAt || rec.startedAt || rec.createdAt || rec.timestamp || rec.at || rec._firstSeenAt) || 0; if (!t) { try { rec._firstSeenAt = Date.now(); } catch (e) {} return 0; } return Date.now() - t; } // Push #96h-z21: undated records age from first sight
 
-function checkInBattle(player, db) {
+function checkInBattle(player, db, chatId) {
   if (!player) return null;
   const pId = player.id || player.jid;
   const _bare = String(pId || '').split(':')[0].split('@')[0];
@@ -45,16 +45,22 @@ function checkInBattle(player, db) {
     else return { type: 'boss', battle: b };
   }
 
-  // PvP battle
-  if (player.pvpBattle) {
+  // PvP battle — bound to the duel's home GC (owner, 12-02); other chats can't see it
+  if (require('./PvpScope').inPvpHere(player, chatId)) {
     if (_age(player.pvpBattle) > STALE_PVP_MS) player.pvpBattle = null;
     else return { type: 'pvp', battle: player.pvpBattle };
   }
 
   if (db?.pendingChallenges) {
     for (const [k, c] of Object.entries(db.pendingChallenges)) {
-      if (!c || !c.active || !(_me(c.challenger) || _me(c.target))) continue;
+      // 12-02 fix: records are stored as { challengerId, chatId, timestamp } keyed by TARGET jid
+      // (the old leg read c.challenger/c.target/c.active, which nothing ever sets — it could never match).
+      if (!c) continue;
+      const _mine = _me(c.challengerId) || _me(k) || _me(c.target);
+      if (!_mine) continue;
       if (_age(c) > STALE_PVP_MS) { delete db.pendingChallenges[k]; continue; }
+      // Owner (12-02): a pending challenge only locks the GC it was issued in.
+      if (chatId && c.chatId && c.chatId !== chatId) continue;
       return { type: 'pvp', battle: c };
     }
   }
@@ -189,6 +195,7 @@ function endCombat(player, ms) {
   if (!player) return;
   delete player._battleEnergyAt; delete player._battleEnergyFrac; // Push #103f: battle regen clock resets per fight
   delete player._reviveUsedFight; // Push #103k (BUG-158): revive-on-death passive is per fight
+  delete player.senzuUsedFight; // 12-02: Senzu Bean is once per battle
   try { require('./ClassPower').clearBloodDebt(player); } catch (e) {} // Push #96h-t: Blood Debt is paid when the fight ends
   try { require('./SaiyanSystem').noteSurvivedFight(player); require('./SaiyanSystem').resetFight(player); } catch (e) {} // Saiyan progress / once-per-fight gates
   try { require('./Summons').clear(player); } catch (e) {} // Push #103b: summons/possession never outlive the fight
@@ -207,7 +214,7 @@ function applyPassiveRegen(player, db) {
 
   // Active in battle -> no regen at all, and the clocks keep following `now`
   // so nothing accrues to be paid out when the fight ends.
-  const battle = checkInBattle(player, db);
+  const battle = checkInBattle(player, db); // 12-02: NO chatId on purpose — a duel suppresses regen EVERYWHERE (dodging to another chat must not farm HP/energy). Every other caller threads chatId (PvpScope).
   let _saiyanFormActive=false;
   // DJO revamp: form upkeep is per combat action (see markCombatAction → onCombatAction),
   // never on the wall clock — a transformed Saiyan simply stays formed between fights.

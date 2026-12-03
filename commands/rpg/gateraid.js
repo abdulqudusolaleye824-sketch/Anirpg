@@ -282,11 +282,12 @@ module.exports = {
       if (!res.ok) return sock.sendMessage(chatId, { text: `❌ ${res.error}` }, { quoted: msg });
       try { GR.saveGateState(db, gate); } catch (e) {}
       saveDatabase();
+      if (res.notes && res.notes.length) { try { setTimeout(() => sock.sendMessage(chatId, { text: res.notes.join('\n\n') }).catch(() => {}), 1200); } catch (e) {} }
       const raid = res.raid;
       return sock.sendMessage(chatId, {
         text: [
           ...(pro ? [UI.PRO_BAR, `${rd.emoji} *RAID STARTED!* 💎`, UI.PRO_BAR] : [`${rd.emoji} *RAID STARTED!*`, UI.FREE_BAR]),
-          `${rd.label} [${gate.id}]`,
+          `${gate.ssWarped ? (GATE_RANKS['SS'] || rd).label : rd.label} [${gate.id}]`,
           ...(gate.strengthPct ? [`💪 Strength: *${require('../../rpg/dungeons/GateManager').strengthText(gate.rank, gate.strengthPct, gate)}*`] : []),
           ...(gate.calibrated ? [`🎯 Severity: *${gate.calibrated.label}* ×${gate.calibrated.severity} — tuned to your party's power (${gate.calibrated.partyPower.toLocaleString()})${gate.calibrated.luck ? ` · 🍀 luck −${gate.calibrated.luck}%` : ''}`] : []),
           `🗺️ Floor 1/${gate.totalFloors}`,
@@ -750,7 +751,7 @@ module.exports = {
               ..._sc.lines,
               ``,
               `🕊️ Support casts don't use your turn — the monster does not counter.`,
-              ...(['B','A','S'].includes(String(gate.rank).toUpperCase()) ? [`⚠️ High-rank monsters now have their eye on the healer...`] : []),
+              ...(['B','A','S','SS'].includes(String(gate.rank).toUpperCase()) ? [`⚠️ High-rank monsters now have their eye on the healer...`] : []),
               ...(pro ? [] : [FRAME, UI.upsell()]),
             ].join('\n'), mentions: _self ? [] : [tgtJid] }, { quoted: msg });
           }

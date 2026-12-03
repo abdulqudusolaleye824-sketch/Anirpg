@@ -169,7 +169,8 @@ module.exports = {
         try { GR.saveGateState(db, gate); } catch (e) {}
       saveDatabase();
 
-        const rd = GATE_RANKS[keyData.gateRank] || GATE_RANKS['E'];
+        if (enterRes && enterRes.ssNote) { try { setTimeout(() => sock.sendMessage(chatId, { text: enterRes.ssNote }).catch(() => {}), 1200); } catch (e) {} }
+        const rd = (gate && gate.ssWarped && GATE_RANKS['SS']) ? GATE_RANKS['SS'] : (GATE_RANKS[keyData.gateRank] || GATE_RANKS['E']); // 12-02: SS tear-open updates the card
         return sock.sendMessage(chatId, {
           text: [
             ...(pro ? [UI.PRO_BAR, `${rd.emoji} *SOLO GATE RAID LAUNCHED!* 💎`, UI.PRO_BAR] : [`${rd.emoji} *SOLO GATE RAID LAUNCHED!*`, UI.FREE_BAR]),
@@ -569,7 +570,7 @@ module.exports = {
       // Push #96d: Red Gate evolution / beast leak are announced right after the launch card.
       if (res.notes && res.notes.length) setTimeout(() => sock.sendMessage(chatId, { text: res.notes.join('\n\n') }).catch(() => {}), 1200);
 
-      const rd = GATE_RANKS[keyData.gateRank] || GATE_RANKS['E'];
+      const rd = (gate && gate.ssWarped && GATE_RANKS['SS']) ? GATE_RANKS['SS'] : (GATE_RANKS[keyData.gateRank] || GATE_RANKS['E']); // 12-02: SS tear-open updates the card
       return sock.sendMessage(chatId, {
         text: [
           ...(pro ? [UI.PRO_BAR, `${rd.emoji} *DUNGEON RAID LAUNCHED!* 💎`, UI.PRO_BAR] : [`${rd.emoji} *DUNGEON RAID LAUNCHED!*`, UI.FREE_BAR]),

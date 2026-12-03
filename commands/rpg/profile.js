@@ -183,7 +183,7 @@ function buildCard(player, db, targetId, mentionedId, isOwnProfile) {
     const sh = player.stats_history || {}; const cleared = sh.gatesCleared || 0, wiped = sh.raidsWiped || 0, entered = Math.max(sh.raidsEntered || 0, cleared + wiped), deaths = sh.gateDeaths || 0;
     const done = cleared + wiped; const rate = done > 0 ? Math.round((cleared / done) * 100) : null;
     raidLine = `🚪 Raids: *${entered}* entered · ✅ ${cleared} cleared · 💀 ${wiped} wiped${rate != null ? ` · *${rate}%* success` : ''}${deaths ? ` · ☠️ ${deaths} deaths` : ''}`;
-    const RM = require('../../rpg/utils/RegenManager'); const b = RM.checkInBattle(player, db);
+    const RM = require('../../rpg/utils/RegenManager'); const b = RM.checkInBattle(player, db, msg?.key?.remoteJid || null);
     if (b && b.type === 'gateraid' && b.battle) { const g = b.battle; const r = g.raid || {}; raidStatus = `⚔️ In raid: *${g.rank}-Rank gate* · floor ${(g.currentFloor || r.floor || 1)}/${g.totalFloors || '?'} · ${r.startedAt || (g.currentFloor || 0) > 0 ? 'fighting' : 'in lobby'}${(player.stats?.hp || 0) <= 0 ? ' · DOWN' : ''}`; }
     else if (b) raidStatus = `⚔️ In battle: ${b.type.replace('_', ' ')}`;
     else raidStatus = `🛡️ Status: not in a raid`;

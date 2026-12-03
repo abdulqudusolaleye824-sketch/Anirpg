@@ -24,7 +24,7 @@ module.exports = {
         const num = jid => jid?.split('@')[0]?.split(':')[0]?.replace(/[^0-9]/g, '') || '';
         const sNum = num(sender);
         if (player) {
-          if (player.pvpBattle) {
+          if (require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) { // home GC only (12-02)
             return require('./pvp').execute(sock, msg, ['skill', ...args], getDatabase, saveDatabase, sender);
           }
           if (player.dungeon && (player.dungeon.currentBattle || player.dungeon.inDungeon)) {

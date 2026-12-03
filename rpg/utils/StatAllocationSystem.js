@@ -2,50 +2,48 @@
 // STAT ALLOCATION SYSTEM - Balanced Progression
 // ═══════════════════════════════════════════════════════════════
 
-// Linear upgrade economy: per-level allocation ceilings expand generously;
-// every saved or newly earned point keeps its full value up to that ceiling.
-const UP_REWARDS = {
-  dungeonClear: { easy: 3, medium: 5, hard: 8, nightmare: 12 },
-  bossDefeat: { miniBoss: 5, raidBoss: 25, legendaryBoss: 40 },
-  pvpWin: 4,
-  pvpRanked: 8,
-  levelUp: 5,
-  questComplete: { story: 3, side: 2, daily: 1, weekly: 5 },
-  achievement: 10
-};
-const CAP_MULT = 2.0; // restore a generous linear per-level ceiling; no hidden allocation value nerf
-
-// 10-26 (owner): per-point values ×2.5 (HP 10→25, ATK/DEF 2→5, MAGIC/MR 3→7, SPD 1→2) to match the rank ladder;
-// HP/ATK/DEF/MAGIC points also ride the awakening-rank multiplier (Push #103j).
+// Owner (12-02): NO per-stat allocation cap, anywhere. Every Upgrade Point you
+// earn may go into any stat, forever. Balance comes from three levers instead:
+//   1. Per-point values ride the awakening-rank ladder (RankPower.upMult) —
+//      HP/ATK/DEF/MAGIC pay ×rank, SS pays exactly +50% more per point than S.
+//      100 points are always worth spending, never a degenerate wall.
+//   2. Allocations never out-scale a higher rank: the rank ladder (E→SS)
+//      always multiplies the point's value, so stacking 500 points into an
+//      E hunter can never catch an unallocated S — the ladder order holds
+//      at every investment level (tested in test_rank_balance.js).
+//   3. Monsters & gate bosses scale alongside (see GateManager / GateRaid).
+//
+// 10-26 (owner): per-point values ×2.5 to match the rank ladder;
+// 12-02 (owner): bumped again so 100 UP is a real payoff (not a rounding error).
 const STAT_CONFIG = {
   hp: {
     name: 'HP', emoji: '❤️', description: 'Maximum Health Points',
-    costPerPoint: 1, valuePerPoint: 12, baseMax: 50,
+    costPerPoint: 1, valuePerPoint: 20, baseMax: 50,
     recommended: 'Tank, Paladin'
   },
   atk: {
     name: 'ATK', emoji: '⚔️', description: 'Physical Attack Power',
-    costPerPoint: 1, valuePerPoint: 2, baseMax: 40,
+    costPerPoint: 1, valuePerPoint: 3, baseMax: 40,
     recommended: 'Warrior, Berserker, Assassin'
   },
   def: {
     name: 'DEF', emoji: '🛡️', description: 'Physical Defense',
-    costPerPoint: 1, valuePerPoint: 2, baseMax: 40,
+    costPerPoint: 1, valuePerPoint: 3, baseMax: 40,
     recommended: 'Paladin, Warrior'
   },
   magicPower: {
     name: 'MAGIC', emoji: '✨', description: 'Magic Attack Power',
-    costPerPoint: 1, valuePerPoint: 3, baseMax: 30,
+    costPerPoint: 1, valuePerPoint: 4, baseMax: 30,
     recommended: 'Mage, Necromancer'
   },
   magicResist: { // Push #103b
     name: 'MAGIC RES', emoji: '🔰', description: 'Magic Resistance — resists statuses/debuffs when above the caster\'s Magic Power',
-    costPerPoint: 1, valuePerPoint: 3, baseMax: 30,
+    costPerPoint: 1, valuePerPoint: 4, baseMax: 30,
     recommended: 'Knight, Paladin, Druid, Monk'
   },
   speed: {
     name: 'SPEED', emoji: '💨', description: 'Attack Speed & Dodge',
-    costPerPoint: 2, valuePerPoint: 1, baseMax: 25,
+    costPerPoint: 2, valuePerPoint: 2, baseMax: 25,
     recommended: 'Assassin, Archer'
   },
   critChance: {
@@ -55,47 +53,37 @@ const STAT_CONFIG = {
   },
   critDamage: {
     name: 'CRIT DMG', emoji: '🔥', description: 'Critical Damage Multiplier (%)',
-    costPerPoint: 3, valuePerPoint: 2, baseMax: 12,
+    costPerPoint: 3, valuePerPoint: 3, baseMax: 12,
     recommended: 'Assassin, Berserker'
   },
   lifesteal: {
     name: 'LIFESTEAL', emoji: '💚', description: 'HP Drain on Hit (%)',
-    costPerPoint: 4, valuePerPoint: 1, baseMax: 5,
+    costPerPoint: 4, valuePerPoint: 2, baseMax: 5,
     recommended: 'Necromancer, Devourer'
   },
   energy: {
-    name: 'ENERGY', emoji: '⚡', description: 'Maximum Energy Capacity (+5 per point)',
-    costPerPoint: 1, valuePerPoint: 5, baseMax: 50,
+    name: 'ENERGY', emoji: '⚡', description: 'Maximum Energy Capacity (+7 per point)',
+    costPerPoint: 1, valuePerPoint: 7, baseMax: 50,
     recommended: 'All Classes'
   }
 };
 
-// ─── Dynamic allocation cap: scales with player level ────────────────────────
-// Formula: baseMax + floor(level * scaleFactor)
-// This means the cap grows as the player levels up.
-const STAT_SCALE_FACTOR = {
-  hp:          3.0,   // +3 per level
-  atk:         2.0,   // +2 per level
-  def:         2.0,
-  magicPower:  1.5,
-  magicResist: 1.5,
-  speed:       1.0,
-  critChance:  0.2,
-  critDamage:  0.4,
-  lifesteal:   0.15,
-  energy:      3.0
+// Owner (12-02): allocation caps are gone entirely. Every Upgrade Point may go
+// wherever the hunter wants — the rank ladder is the limiter, not an arbitrary
+// ceiling. `getMaxAllocations` is retained as a compatibility shim for old
+// callers and now reports "no cap" (Infinity) — displays must not show it.
+const UP_REWARDS = {
+  dungeonClear: { easy: 3, medium: 5, hard: 8, nightmare: 12 },
+  bossDefeat: { miniBoss: 5, raidBoss: 25, legendaryBoss: 40 },
+  pvpWin: 4,
+  pvpRanked: 8,
+  levelUp: 5,
+  questComplete: { story: 3, side: 2, daily: 1, weekly: 5 },
+  achievement: 10
 };
+function getMaxAllocations() { return Number.POSITIVE_INFINITY; }
 
-function getMaxAllocations(statName, level = 1) {
-  const config = STAT_CONFIG[statName];
-  if (!config) return 0;
-  const scale = STAT_SCALE_FACTOR[statName] || 1;
-  return Math.floor((config.baseMax + Math.floor(level * scale)) * CAP_MULT);
-}
-
-// Allocations never lose value as a hunter approaches the cap. The cap limits
-// how many points can be invested; it does not silently discount the points
-// already earned. This keeps /upgrade, stat cards and recomputation identical.
+// Allocations never lose value. Points are always invested at their full rank-scaled worth.
 function effectiveAllocationPoints(statName, points, level = 1) {
   return Math.max(0, Number(points) || 0);
 }
@@ -145,18 +133,11 @@ function allocateStat(player, statName, amount = 1) {
   
   const statConfig = STAT_CONFIG[statName];
   if (!statConfig) return { success: false, message: `❌ Invalid stat: ${statName}` };
-  
+
   const currentAllocations = player.statAllocations[statName] || 0;
-  const maxAlloc = getMaxAllocations(statName, player.level || 1);
-  if (currentAllocations >= maxAlloc) {
-    return { success: false, message: `❌ ${statConfig.name} is already maxed at your level! (${currentAllocations}/${maxAlloc})\nLevel up to increase the cap!` };
-  }
-  
-  const remainingCap = maxAlloc - currentAllocations;
-  if (amount > remainingCap) {
-    return { success: false, message: `❌ Can only allocate ${remainingCap} more point${remainingCap > 1 ? 's' : ''} to ${statConfig.name}!` };
-  }
-  
+  // Owner (12-02): NO per-stat cap — invest as much as you want, the rank ladder
+  // is the limiter. Heroically going all-in on one stat is a build, not a bug.
+
   const totalCost = statConfig.costPerPoint * amount;
   if (player.upgradePoints < totalCost) {
     return { success: false, message: `❌ Not enough Upgrade Points!\n\nNeed: ${totalCost} UP\nHave: ${player.upgradePoints} UP` };
@@ -171,9 +152,10 @@ function allocateStat(player, statName, amount = 1) {
   try { const RP = require('./RankPower'); if (RP.STATS.includes(statName)) statIncrease = Math.round(statIncrease * RP.upMult(player)); } catch (e) {}
   applyAllocationsToStats(player);
   
+  const _rankNote = (() => { try { const RP = require('./RankPower'); return RP.STATS.includes(statName) ? ` (rides your rank: ×${RP.upMult(player)} per point)` : ''; } catch (e) { return ''; } })();
   return {
     success: true,
-    message: (aPro ? `${UI.PRO_BAR}\n✅ STAT ALLOCATED! 💎\n${UI.PRO_BAR}\n\n${statConfig.emoji} ${statConfig.name} +${statIncrease}\n\n${UI.PRO_BAR}\n📊 ALLOCATIONS\n${UI.PRO_BAR}\n${statConfig.name}: ${player.statAllocations[statName]}/${maxAlloc} (Lv.${player.level} cap)\n\n💎 Upgrade Points Spent: ${totalCost}\n💎 Remaining: ${player.upgradePoints} UP\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO STATS* — +${statIncrease} ${statConfig.name}` : `✅ STAT ALLOCATED!\n${UI.FREE_BAR}\n\n${statConfig.emoji} ${statConfig.name} +${statIncrease}\n\n${UI.FREE_BAR}\n📊 ALLOCATIONS\n${UI.FREE_BAR}\n${statConfig.name}: ${player.statAllocations[statName]}/${maxAlloc} (Lv.${player.level} cap)\n\n💎 Upgrade Points Spent: ${totalCost}\n💎 Remaining: ${player.upgradePoints} UP\n${UI.FREE_BAR}\n${UI.upsell()}`),
+    message: (aPro ? `${UI.PRO_BAR}\n✅ STAT ALLOCATED! 💎\n${UI.PRO_BAR}\n\n${statConfig.emoji} ${statConfig.name} +${statIncrease}${_rankNote}\n\n${UI.PRO_BAR}\n📊 ALLOCATIONS\n${UI.PRO_BAR}\n${statConfig.name}: ${player.statAllocations[statName]} invested (no cap)\n\n💎 Upgrade Points Spent: ${totalCost}\n💎 Remaining: ${player.upgradePoints} UP\n${UI.PRO_BAR}\n${UI.PRO_MINI}\n💎 *PRO STATS* — +${statIncrease} ${statConfig.name}` : `✅ STAT ALLOCATED!\n${UI.FREE_BAR}\n\n${statConfig.emoji} ${statConfig.name} +${statIncrease}${_rankNote}\n\n${UI.FREE_BAR}\n📊 ALLOCATIONS\n${UI.FREE_BAR}\n${statConfig.name}: ${player.statAllocations[statName]} invested (no cap)\n\n💎 Upgrade Points Spent: ${totalCost}\n💎 Remaining: ${player.upgradePoints} UP\n${UI.FREE_BAR}\n${UI.upsell()}`),
     statIncrease,
     totalCost,
     remaining: player.upgradePoints
@@ -314,22 +296,25 @@ function getStatAllocationDisplay(player) {
   const dPro = UI.isPro(player || {});
   const FRAME = dPro ? UI.PRO_BAR : UI.FREE_BAR;
   const className = (player.class && typeof player.class === 'object') ? player.class.name : (player.class || 'Unawakened');
-  
-  let display = dPro ? `${UI.PRO_BAR}\n💎 STAT ALLOCATION SYSTEM 💎\n${UI.PRO_BAR}\n\n👤 ${player.name} | ${className} Lv.${player.level}\n💎 Upgrade Points: ${player.upgradePoints} UP\n\n${UI.PRO_BAR}\n📊 CURRENT ALLOCATIONS\n${UI.PRO_BAR}\n\n` : `💎 STAT ALLOCATION SYSTEM\n${UI.FREE_BAR}\n\n👤 ${player.name} | ${className} Lv.${player.level}\n💎 Upgrade Points: ${player.upgradePoints} UP\n\n${UI.FREE_BAR}\n📊 CURRENT ALLOCATIONS\n${UI.FREE_BAR}\n\n`;
+  const _rankNote = (() => { try { const RP = require('./RankPower'); const _s = RP.rankOf(player); return `\n🏅 AWAKENING RANK: *${_s}* — point values ride the rank ladder (SS pays exactly +50% over S).\n✦ *No allocation caps* — every point you earn can go wherever you want.\n`; } catch (e) { return '\n'; } })();
+
+  let display = (dPro ? `${UI.PRO_BAR}\n💎 STAT ALLOCATION SYSTEM 💎\n${UI.PRO_BAR}\n\n👤 ${player.name} | ${className} Lv.${player.level}\n💎 Upgrade Points: ${player.upgradePoints} UP\n${_rankNote}\n${UI.PRO_BAR}\n📊 CURRENT ALLOCATIONS\n${UI.PRO_BAR}\n\n` : `💎 STAT ALLOCATION SYSTEM\n${UI.FREE_BAR}\n\n👤 ${player.name} | ${className} Lv.${player.level}\n💎 Upgrade Points: ${player.upgradePoints} UP\n${_rankNote}\n${UI.FREE_BAR}\n📊 CURRENT ALLOCATIONS\n${UI.FREE_BAR}\n\n`);
 
   for (const [statName, config] of Object.entries(STAT_CONFIG)) {
-    const maxAlloc = getMaxAllocations(statName, player.level || 1);
     const allocations = player.statAllocations[statName] || 0;
     let _um = 1; try { const RP = require('./RankPower'); if (RP.STATS.includes(statName)) _um = RP.upMult(player); } catch (e) {}
     const totalBonus = Math.round(effectiveAllocationPoints(statName, allocations, player.level || 1) * config.valuePerPoint * _um);
-    const percentage = Math.floor((allocations / maxAlloc) * 100);
-    
+    const perPoint = Math.round(config.valuePerPoint * _um);
+    const isPct = statName.includes('Chance') || statName.includes('Damage') || statName === 'lifesteal';
+
     display += `${config.emoji} ${config.name}\n`;
-    display += `   Allocated: ${allocations}/${maxAlloc} [Lv.${player.level} cap (${percentage}%)\n`;
-    display += `   Bonus: +${totalBonus}${statName.includes('Chance') || statName.includes('Damage') || statName === 'lifesteal' ? '%' : ''}\n`;
+    display += `   Invested: ${allocations} (no cap) · +${perPoint}${isPct ? '%' : ''} per point\n`;
+    display += `   Bonus: +${totalBonus}${isPct ? '%' : ''}\n`;
     display += `   Cost: ${config.costPerPoint} UP per point\n\n`;
   }
-  
+
+  display += `${FRAME}\n📈 RANK LADDER (HP/ATK/DEF/MAGIC per point)\n${FRAME}\n`;
+  try { const RP = require('./RankPower'); display += ['E','D','C','B','A','S','SS'].map(r => `  ${r}: ×${RP.upMult({ awakenRank: r })}`).join('\n') + '\n\n'; } catch (e) {}
   display += `${FRAME}\n📜 COMMANDS\n${FRAME}\n/upgrade allocate <stat> <amount>\n  Example: /upgrade allocate atk 5\n\n/upgrade reset\n  Reset all allocations — ${statResetFee(player).toLocaleString()} 💠 (fixed each reset)\n\n/upgrade guide\n  See stat recommendations\n${FRAME}` + (dPro ? `\n${UI.PRO_MINI}\n💎 *PRO STATS* — ${player.upgradePoints} UP banked` : `\n${UI.upsell()}`);
 
   return display;
@@ -402,26 +387,21 @@ function getRecommendations(player) {
   const priority = classGuides[className] || ['atk', 'hp', 'def'];
   const primaryStat = priority[0];
   const primaryAllocations = allocations[primaryStat] || 0;
-  const primaryMax = getMaxAllocations(primaryStat, player.level || 1);
-  
-  if (primaryAllocations < primaryMax * 0.3) {
+
+  if (primaryAllocations < 50) {
     const statName = STAT_CONFIG[primaryStat]?.name || primaryStat;
     const cost = STAT_CONFIG[primaryStat]?.costPerPoint || 1;
     const canAfford = Math.floor(upAvailable / cost);
-    recommendations.push(`⭐ Focus on ${statName} first! (${primaryAllocations}/${primaryMax} allocated)`);
+    recommendations.push(`⭐ Focus on ${statName} first! (${primaryAllocations} invested)`);
     recommendations.push(`💡 You can add ${canAfford} points to ${statName} right now!`);
   }
-  
+
   if (player.stats.hp < player.stats.maxHp * 0.3) {
     recommendations.push('⚠️ Your HP is critically low! Use /use or allocate HP points.');
   }
-  
+
   if (upAvailable >= 3) {
-    const nextStat = priority.find(stat => {
-      const current = allocations[stat] || 0;
-      const max = getMaxAllocations(stat, player.level || 1);
-      return current < max * 0.7;
-    });
+    const nextStat = priority.find(stat => (allocations[stat] || 0) < 100);
     if (nextStat) {
       recommendations.push(`📈 Recommended: /upgrade allocate ${nextStat} 5`);
     }
@@ -438,28 +418,12 @@ function getRecommendations(player) {
 // ─── Fix allocation caps for a player (e.g. after /fixskills) ────────────────
 // Ensures no stat has more allocations than the current level cap allows.
 // If over-cap, excess allocations are refunded as Upgrade Points.
+// ─── No allocation caps anymore (owner, 12-02) ─────────────────────────────
+// Kept for old callers (/fixskills flow): with caps removed there is nothing to
+// refund — allocations are always legal. Returns refunded: 0.
 function fixAllocations(player) {
   initializeStatAllocations(player);
-  const level = player.level || 1;
-  let refunded = 0;
-  const log = [];
-
-  for (const statName of Object.keys(STAT_CONFIG)) {
-    const current = player.statAllocations[statName] || 0;
-    const cap = getMaxAllocations(statName, level);
-    if (current > cap) {
-      const excess = current - cap;
-      const refundPoints = excess * (STAT_CONFIG[statName].costPerPoint || 1);
-      player.statAllocations[statName] = cap;
-      player.upgradePoints = (player.upgradePoints || 0) + refundPoints;
-      refunded += refundPoints;
-      log.push(`  🔧 ${STAT_CONFIG[statName].name}: ${current} → ${cap} (+${refundPoints} UP refunded)`);
-    }
-  }
-
-  if (refunded > 0) applyAllocationsToStats(player);
-
-  return { refunded, log };
+  return { refunded: 0, log: [] };
 }
 
 module.exports = { statResetFee, STAT_RESET_BASE, STAT_RESET_GROWTH,

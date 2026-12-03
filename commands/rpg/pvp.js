@@ -108,8 +108,8 @@ module.exports = {
         return sock.sendMessage(chatId, { text: '❌ That player is already in a battle!' }, { quoted: msg });
       }
       // Push #88f: no PvP while raiding / in a dungeon (either side).
-      { const _bz = _busyElsewhere(player, db); if (_bz) return sock.sendMessage(chatId, { text: `❌ You are in a *${_bz}* right now — finish it (or leave) before duelling.` }, { quoted: msg });
-        const _bo = _busyElsewhere(opp, db); if (_bo) return sock.sendMessage(chatId, { text: `❌ That player is in a *${_bo}* right now and can't be challenged.` }, { quoted: msg }); }
+      { const _bz = _busyElsewhere(player, db, chatId); if (_bz) return sock.sendMessage(chatId, { text: `❌ You are in a *${_bz}* right now — finish it (or leave) before duelling.` }, { quoted: msg });
+        const _bo = _busyElsewhere(opp, db, chatId); if (_bo) return sock.sendMessage(chatId, { text: `❌ That player is in a *${_bo}* right now and can't be challenged.` }, { quoted: msg }); }
 
       db.pendingChallenges[targetJid] = { challengerId: sender, chatId, timestamp: Date.now() };
       try { require('../../rpg/utils/QuestDispatcher').trackAndNotify(player, 'pvpChallenge', 1, sock, sender, chatId); } catch (e) {} // Push #102f: challenges count for the Arena Fighter quest
@@ -161,6 +161,12 @@ module.exports = {
       }
 
       const challenger = db.users?.[challenge.challengerId];
+
+      // Owner (12-02): a duel is bound to the GC the challenge was issued in.
+      if (challenge.chatId && challenge.chatId !== chatId) {
+        saveDatabase();
+        return sock.sendMessage(chatId, { text: '❌ This challenge belongs to another group — it can only be accepted there.' }, { quoted: msg });
+      }
       delete db.pendingChallenges[sender];
 
       if (!challenger) {
@@ -173,14 +179,15 @@ module.exports = {
         saveDatabase();
         return sock.sendMessage(chatId, { text: '❌ One of the players is already in a battle!' }, { quoted: msg });
       }
-      { const _bz = _busyElsewhere(player, db) || _busyElsewhere(challenger, db); if (_bz) { saveDatabase(); return sock.sendMessage(chatId, { text: `❌ Can't start — one of you is in a *${_bz}* right now.` }, { quoted: msg }); } }
+      { const _bz = _busyElsewhere(player, db, chatId) || _busyElsewhere(challenger, db, chatId); if (_bz) { saveDatabase(); return sock.sendMessage(chatId, { text: `❌ Can't start — one of you is in a *${_bz}* right now.` }, { quoted: msg }); } }
 
       // Initialize battle state
       // Push #92b: nothing carries INTO a duel either — statuses, buffs,
       // transformation recoil and cooldowns from the last fight are wiped.
       try { const CR = require('../../rpg/utils/CombatReset'); CR.clearForBattle(challenger); CR.clearForBattle(player); } catch (e) {}
-      challenger.pvpBattle = { opponentId: sender, turn: 1, pendingAction: null };
-      player.pvpBattle = { opponentId: challenge.challengerId, turn: 1, pendingAction: null };
+      const _arenaChat = challenge.chatId || chatId; // 12-02: duel bound to the challenge's GC
+      challenger.pvpBattle = { opponentId: sender, turn: 1, pendingAction: null, chatId: _arenaChat };
+      player.pvpBattle = { opponentId: challenge.challengerId, turn: 1, pendingAction: null, chatId: _arenaChat };
 
       saveDatabase();
 
@@ -266,8 +273,8 @@ module.exports = {
 
     // ── /pvp status ──────────────────────────────────────────────
     if (sub === 'status') {
-      if (!player.pvpBattle) {
-        return sock.sendMessage(chatId, { text: '❌ You are not in an active PvP battle.' }, { quoted: msg });
+      if (!require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) {
+        return sock.sendMessage(chatId, { text: '❌ You are not in an active PvP battle here.' }, { quoted: msg });
       }
 
       const opp = db.users?.[player.pvpBattle.opponentId];
@@ -288,8 +295,8 @@ module.exports = {
 
     // ── /pvp surrender ───────────────────────────────────────────
     if (sub === 'surrender' || sub === 'forfeit') {
-      if (!player.pvpBattle) {
-        return sock.sendMessage(chatId, { text: '❌ You are not in an active PvP battle.' }, { quoted: msg });
+      if (!require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) {
+        return sock.sendMessage(chatId, { text: '❌ You are not in an active PvP battle here.' }, { quoted: msg });
       }
 
       const oppId = player.pvpBattle.opponentId;
@@ -352,8 +359,8 @@ module.exports = {
     // ── IN-BATTLE ACTION SUBMISSION ──────────────────────────────
     if (sub === 'attack' || sub === 'skill') {
       sock = require('../../rpg/utils/PacedSock').paced(sock); // Push #103b/#103f: 2 s between combat messages
-      if (!player.pvpBattle) {
-        return sock.sendMessage(chatId, { text: '❌ You are not in a PvP battle! Challenge someone with /pvp challenge @user' }, { quoted: msg });
+      if (!require('../../rpg/utils/PvpScope').inPvpHere(player, chatId)) {
+        return sock.sendMessage(chatId, { text: '❌ You are not in a PvP battle here! Challenge someone with /pvp challenge @user' }, { quoted: msg });
       }
 
       const battle = player.pvpBattle;
@@ -1076,9 +1083,11 @@ function _pvpCleanup(pl) {
 }
 
 // Push #88f: raid / dungeon / boss lock — you can't duel while in one.
-function _busyElsewhere(pl, db) {
+// 12-02: chatId threaded — the duel-scope lookup must not mistake a duel in
+// ANOTHER chat for a duel here (and vice versa).
+function _busyElsewhere(pl, db, chatId) {
   try {
-    const b = require('../../rpg/utils/RegenManager').checkInBattle(pl, db);
+    const b = require('../../rpg/utils/RegenManager').checkInBattle(pl, db, chatId);
     if (!b || b.type === 'pvp') return null;
     return { gateraid: 'gate raid', dungeon_solo: 'dungeon', dungeon_party: 'party dungeon', boss: 'boss fight', instance: 'instance dungeon', labyrinth: 'labyrinth' }[b.type] || 'battle';
   } catch (e) { return null; }
