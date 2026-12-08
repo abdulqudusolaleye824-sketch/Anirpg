@@ -23,6 +23,13 @@ module.exports = {
       return sock.sendMessage(chatId, { text: `⚠️ Command *${commandName}* is not disabled.` }, { quoted: msg });
     }
 
+    // Owner-disabled commands can ONLY be re-enabled by the owner. If the
+    // owner disabled it, a mod re-enabling it would undo the owner's call.
+    const entry = db.disabledCommands[index];
+    if (entry && entry.by && Mod.isOwnerLike(db, entry.by) && !Mod.isOwnerLike(db, sender)) {
+      return sock.sendMessage(chatId, { text: `❌ Command *${commandName}* was disabled by the owner — only the owner can re-enable it.` }, { quoted: msg });
+    }
+
     db.disabledCommands.splice(index, 1);
     saveDatabase();
 

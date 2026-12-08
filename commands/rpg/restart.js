@@ -284,7 +284,16 @@ module.exports = {
       for (const key of activeKeys) {
         const s = allSockets[key];
         if (s) {
+          // Full teardown (same as the single-bot path above): listeners off,
+          // socket ended, ws closed — then WAIT for the old WhatsApp session
+          // to release server-side before reconnecting. Ending + instantly
+          // reconnecting made the new socket get killed with code 408
+          // (connection timed out) because the old session was still
+          // registered — the bot stayed dead after /restart.
+          try { s.ev.removeAllListeners(); } catch (e) {}
           try { s.end(undefined); } catch (e) {}
+          try { s.ws?.close?.(); } catch (e) {}
+          await new Promise(r => setTimeout(r, 1500));
         } else {
           _reLinked.push(key); // had no socket at all — this is a rescue, not a refresh
         }
@@ -306,7 +315,16 @@ module.exports = {
       // is cleared ONLY on confirmed delivery — otherwise the
       // connection-verified handler delivers it when a socket comes up.
       const onlineSock = await waitForOnline(60000);
-      const delivered = await sendCompletion(onlineSock || sock, chatId, completionText, msg);
+      if (!onlineSock) {
+        // No socket came back online after 60s — the socket-level reconnect
+        // failed. Fall back to a full process restart (Docker brings it back
+        // clean) so the bot is guaranteed to return instead of staying dead.
+        // The persisted notice is delivered on the next boot.
+        console.error('[restart] no socket online after 60s — falling back to process restart');
+        setTimeout(() => { try { process.exit(0); } catch (e) {} }, 1500);
+        return;
+      }
+      const delivered = await sendCompletion(onlineSock, chatId, completionText, msg);
       if (delivered) {
         delete db.pendingRestartNotice;
         saveDatabase();
