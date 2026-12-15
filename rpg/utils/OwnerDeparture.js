@@ -3,6 +3,7 @@
 'use strict';
 const { OWNER_JID, COOWNER_JID, COOWNER_PHONE } = require('../../utils/constants');
 const inFlight = new Set(), scans = new Set(), epochs = new Map(), pendingLeaves = new Map();
+const OWNER_GUARD_PAUSED = true; // emergency pause; no automatic departures or exit notices
 const epoch = gid => epochs.get(gid) || 0;
 function bump(gid) { epochs.set(gid,epoch(gid)+1); }
 let flushing = false;
@@ -124,6 +125,9 @@ async function leaveWithNotification(sock,db,key,gid,name,save,waitMs=20000) {
   catch(e) { return {error:String(e?.message||e)}; }
 }
 async function reconcile(sock, db, key, save) {
+  // Incident containment: pause automatic leave/notice retries until the
+  // repeated-notice fault is resolved. Keep markers and queued notices intact.
+  if (OWNER_GUARD_PAUSED) return { paused: true, left: [], failed: [] };
   if (!sock?.user?.id || typeof sock.groupFetchAllParticipating !== 'function' || typeof sock.groupLeave !== 'function') return { error:'bot unavailable' };
   if (inFlight.has(key)) return { skipped:true };
   inFlight.add(key); const left=[],failed=[];
@@ -150,6 +154,8 @@ async function reconcile(sock, db, key, save) {
 // connected bot checks every group it is actually in, including main groups
 // and community groups. Reconfirmation before leaving is done by reconcile.
 async function scan(sock,db,key,save) {
+  // Paused together with reconcile: no membership sweep or automatic leave.
+  if (OWNER_GUARD_PAUSED) return { paused: true, checked: 0, unknown: 0, absent: 0 };
   if (!sock?.user?.id || typeof sock.groupFetchAllParticipating!=='function' || typeof sock.groupMetadata!=='function') return {error:'bot unavailable'};
   if (scans.has(key)) return {skipped:true};
   scans.add(key); let checked=0,unknown=0,absent=0;

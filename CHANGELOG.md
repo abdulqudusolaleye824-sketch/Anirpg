@@ -1,3 +1,6 @@
+## 1.0.253 — emergency pause of owner departure automation
+- Temporarily pause hourly owner scans and automatic departure/notification retries while duplicate exit notices are investigated. Stored group markers and queued notices are retained; the automatic owner-absence leave rule is not enforced during this pause.
+
 ## 1.0.252 — conservative hourly owner checks and reward notices
 - Check connected bots' group memberships after reconnect and hourly; leave silently only when owner absence can be verified, retry departures and queue private owner notices. Unknown roster, identity and network results do not trigger departure. Offline bots wait until reconnect; WhatsApp response and device behavior remain unverified.
 - Require owner-presence verification before automatically joining registered main groups; protect invitation and guarded rejoin paths.
