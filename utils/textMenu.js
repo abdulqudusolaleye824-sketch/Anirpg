@@ -11,7 +11,8 @@
 // ═══════════════════════════════════════════════════════════════
 'use strict';
 
-const sessions = {}; // chatId -> { msgId, options, requester, createdAt, quoteUntil, plainUntil }
+const sessions = {}; // chatId -> recent menus (quoted replies can target older cards)
+const MAX_MENUS_PER_CHAT = 100;
 const QUOTE_WINDOW_MS = 5 * 60 * 1000;
 const PLAIN_WINDOW_MS = 2 * 60 * 1000;
 
@@ -20,7 +21,8 @@ const NUM_EMOJI = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️�
 function prune() {
   const now = Date.now();
   for (const k of Object.keys(sessions)) {
-    if (now > sessions[k].quoteUntil) delete sessions[k];
+    sessions[k] = sessions[k].filter(s => now <= s.quoteUntil);
+    if (!sessions[k].length) delete sessions[k];
   }
 }
 
@@ -29,11 +31,11 @@ function prune() {
  * Returns the sent-message key id (or null).
  */
 async function sendMenu(sock, chatId, opts = {}, quoted) {
-  const { body = '', options = [], footer = '', image = null, mimetype = 'image/jpeg', mentions = [] } = opts;
+  const { body = '', options = [], footer = '', image = null, mimetype = 'image/jpeg', mentions = [], showCommands = false } = opts;
   const lines = [body];
   const clean = (options || []).slice(0, 10);
   clean.forEach((o, i) => {
-    lines.push(`${NUM_EMOJI[i] || `${i + 1}.`} ${o.label}`);
+    lines.push(`${NUM_EMOJI[i] || `${i + 1}.`} ${o.label}${showCommands ? ` — ${o.command}` : ''}`);
   });
   lines.push('');
   lines.push('👆 *Reply with the number* (or quote this and reply the number)');
@@ -50,13 +52,16 @@ async function sendMenu(sock, chatId, opts = {}, quoted) {
   try {
     prune();
     const msgId = sent?.key?.id || null;
-    sessions[chatId] = {
+    const session = {
       msgId,
       options: clean.map(o => ({ label: String(o.label), command: String(o.command) })),
       createdAt: Date.now(),
       quoteUntil: Date.now() + QUOTE_WINDOW_MS,
       plainUntil: Date.now() + PLAIN_WINDOW_MS,
     };
+    if (!sessions[chatId]) sessions[chatId] = [];
+    sessions[chatId].push(session);
+    if (sessions[chatId].length > MAX_MENUS_PER_CHAT) sessions[chatId].shift();
   } catch (e) {}
   return sent?.key?.id || null;
 }
@@ -68,7 +73,11 @@ async function sendMenu(sock, chatId, opts = {}, quoted) {
 function resolve(chatId, text, quotedId) {
   try {
     prune();
-    const s = sessions[chatId];
+    const menus = sessions[chatId];
+    if (!menus || !menus.length) return null;
+    // An explicit quote must match that exact card; never act on the latest
+    // unrelated card, particularly for destructive bug-report actions.
+    const s = quotedId ? menus.findLast(x => x.msgId && x.msgId === quotedId) : menus[menus.length - 1];
     if (!s || !s.options.length) return null;
     const t = String(text || '').trim();
     if (!/^\d{1,2}$/.test(t)) return null;
@@ -76,7 +85,7 @@ function resolve(chatId, text, quotedId) {
     if (n < 1 || n > s.options.length) return null;
     const now = Date.now();
     const isQuoteMatch = quotedId && s.msgId && quotedId === s.msgId && now <= s.quoteUntil;
-    const isPlainMatch = now <= s.plainUntil;
+    const isPlainMatch = !quotedId && now <= s.plainUntil;
     if (!isQuoteMatch && !isPlainMatch) return null;
     return s.options[n - 1];
   } catch (e) { return null; }

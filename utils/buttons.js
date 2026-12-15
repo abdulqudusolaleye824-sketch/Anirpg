@@ -298,10 +298,33 @@ async function sendButtons(sock, chatId, opts, quoted) {
 
   // ── Primary: native interactive ──
   let _imageAlreadySent = false;
+  let _dmBackup = null;
   const canInteractive = typeof _genWA === 'function' && sock && typeof sock.relayMessage === 'function';
   if (canInteractive) {
     try {
       const group = _isGroup(chatId);
+      // WhatsApp can ACK native-flow relays yet display a blank/missing card in
+      // personal chats. Always deliver a readable copy with the same actions;
+      // retain native buttons for clients which do render them. Groups are
+      // unchanged. Numbered replies target the quoted card in textMenu.
+      if (/@(?:s\.whatsapp\.net|lid)$/.test(String(chatId || ''))) {
+        try {
+          const plan = _fallbackPlan(text, clean);
+          let body = text || '';
+          if (title) body = `*${title}*\n\n${body}`;
+          if (plan.extra.length) body += (body ? '\n\n' : '') + plan.extra.join('\n');
+          body += _linkBlock(plan.links);
+          const TM = require('./textMenu');
+          if (plan.options.length && !o.noMenuFallback) {
+            const id = await TM.sendMenu(sock, chatId, { body, options: plan.options, footer, mentions, showCommands: true }, quoted);
+            _dmBackup = { mode: 'menu', chunks: 0, ids: [id] };
+          } else if (body) {
+            if (plan.options.length) body += '\n\n' + plan.options.map(op => `${op.label} → ${op.command}`).join('\n');
+            const sent = await sock.sendMessage(chatId, { text: body, ...(mentions.length ? { mentions } : {}) }, quoted ? { quoted } : {});
+            _dmBackup = { mode: 'plain', chunks: 0, ids: [sent?.key?.id || null] };
+          }
+        } catch (e) { console.error('buttons DM readable copy failed:', e.message); }
+      }
       // Batch-22: ONE message (image header + buttons) when the socket can
       // upload media; otherwise the classic image-then-buttons 2-step.
       let headerMedia = null;
@@ -333,6 +356,7 @@ async function sendButtons(sock, chatId, opts, quoted) {
       return { mode: headerMedia ? 'interactive-media' : 'interactive', chunks: chunks.length, ids };
     } catch (e) {
       console.error('buttons interactive failed, menu fallback:', e.message);
+      if (_dmBackup) return _dmBackup; // readable copy already sent
     }
   }
 
@@ -353,7 +377,7 @@ async function sendButtons(sock, chatId, opts, quoted) {
     try {
       const TextMenu = require('./textMenu');
       if (TextMenu && typeof TextMenu.sendMenu === 'function') {
-        const id = await TextMenu.sendMenu(sock, chatId, { body, options: plan.options, footer, image: _imageAlreadySent ? null : (image || null), mimetype, mentions }, quoted);
+        const id = await TextMenu.sendMenu(sock, chatId, { body, options: plan.options, footer, image: _imageAlreadySent ? null : (image || null), mimetype, mentions, showCommands: !_isGroup(chatId) }, quoted);
         return { mode: 'menu', chunks: 0, ids: [id] };
       }
     } catch (e) {
