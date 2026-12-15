@@ -287,10 +287,13 @@ async function act(player, skillQuery, hooks = null) {
   const inst = player.instance;
   if (!inst || !inst.active) return { ok: false, error: 'You are not inside an instance — /instance start' };
   const UC = require('./UnifiedCombat'); const SC = require('./SkillCatalog'); const MSFX = require('./MonsterSkillFX'); const DS = require('./DomainSystem');
-  const m = inst.monster; const lines = []; inst.turn = (inst.turn || 0) + 1; inst.lastActAt = Date.now();
-  const canAct = UC.canAct ? UC.canAct(player) : { canAct: true };
+  const m = inst.monster; const lines = [];
+  // Invalid/unowned moves are refusals, not turns: validate before advancing
+  // counters or refreshing activity (the dungeon must not reward bad input).
   const built = _buildMove(player, skillQuery);
   if (built.error) return { ok: false, error: built.error };
+  inst.turn = (inst.turn || 0) + 1; inst.lastActAt = Date.now();
+  const canAct = UC.canAct ? UC.canAct(player) : { canAct: true };
   if (canAct && canAct.canAct === false) lines.push(`💫 *${player.name}* is ${canAct.reason || 'held'} and cannot act!`);
   else {
     if (built.entry) { player.stats.energy = Math.max(0, (player.stats.energy || 0) - built.cost); try { SC.setCooldown && SC.setCooldown(player, built.entry); } catch (e) {} }
@@ -334,13 +337,16 @@ async function act(player, skillQuery, hooks = null) {
   if (m.stats.hp <= 0) {
     inst.kills++;
     try { const _df = DS.ownerFell(inst, m, [player]); if (_df) lines.push(_df); } catch (e) {} // Push #96h-z20
+    // A kill is still one turn. A hunter's active domain must survive into
+    // the next encounter until its own duration expires; an enemy-owned
+    // domain has already collapsed above when its owner fell.
+    try { const tl = DS.tick(inst); if (tl) lines.push(tl); } catch (e) {}
     const reward = Math.floor((300 + inst.floor * 250 + (player.level || 1) * 20) * (m.isBoss ? 3 : 1));
     player.gold = (player.gold || 0) + reward; inst.gold += reward;
     const jx = JS.gainXp(player, JS.xpFor(m.isBoss ? 'boss' : 'floor'), 'instance'); if (jx) { inst.jobXp += jx.gained; if (jx.levelUp) { lines.push(`🧭 *JOB LEVEL UP!* ${jx.name} → Job Lv.${jx.to} — *${jx.title}*`); lines.push(...JS.runeLines(jx)); } }
     if (m.isBoss) { player.upgradePoints = (player.upgradePoints || 0) + 2; lines.push(`📈 +2 Upgrade Points (floor ${inst.floor} boss)`); }
     lines.push(`☠️ *${m.name} falls!* +${reward.toLocaleString()} 💠 Nexus${jx ? ` · +${jx.gained} Job XP` : ''} · floor ${inst.floor}: ${Math.min(PER_FLOOR, inst.slot)}/${PER_FLOOR} down`);
     try { player.statusEffects = []; } catch (e) {}
-    inst.domain = null;
     const job = JS.BY_KEY[inst.job];
     const floorCleared = inst.slot >= PER_FLOOR;
     if (floorCleared && inst.floor >= FLOORS && !inst.passed) {

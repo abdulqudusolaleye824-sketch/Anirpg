@@ -1,3 +1,10 @@
+## 1.0.248 — owner-only bot invitations and combat fixes
+- /invitebot is limited to bot owners and configured co-owners; the sending bot must still be a group admin.
+- Register /wild for Druids and Monster variants while retaining the Monster /cast shortcut.
+- Refuse unowned or unequipped attack patterns before raid status ticks; invalid instance attacks no longer advance the turn.
+- Instance hunter domains survive a monster kill and count down on the killing turn; enemy-owned domains still collapse with their owner.
+- First-gate mining no longer inflates the Double Dungeon's base stone rewards; second-dungeon mining counters reset.
+
 ## 1.0.247 — readable DM action cards and /invitebot
 - DM interactive messages also receive a readable numbered action card with direct commands, for WhatsApp clients that do not display native buttons. Native buttons remain available. Quoted replies select the matching recent card; unquoted numbers select the most recent card.
 - Group admins and bot owners can use /invitebot <name> to bring an online linked bot into the current group. The responding bot must be an admin; invite codes are not posted to the group, and membership is checked before reporting success.

@@ -1211,13 +1211,18 @@ function evolveDouble(gate, db) {
   const monsters = GateManager.buildGateMonsters(rank, floors, strengthPct, bossName);
   const bossHp = Math.floor(rd.bossHp * Math.max(0.6, strengthPct / 100));
   const prevRank = gate.rank;
+  // Mining is already included in crystalLoot AND paid with the first gate.
+  // Doubling that total here re-awards the first gate's mined stones in the
+  // second dungeon. Only the unmined base reward carries over.
+  const unminedCrystals = Math.max(0, (Number(gate.crystalLoot) || 100) - Math.max(0, Number(gate.minedCrystals) || 0));
   Object.assign(gate, {
     rank, rankData: rd, hiddenRank: true, isDouble: true, doublePending: false, doubleFrom: prevRank,
     strengthPct, strengthLabel: GateManager.strengthLabel(strengthPct),
     currentFloor: 1, totalFloors: floors, monsters, terrain: (() => { try { return require('../data/Terrains').pickFor((themed && themed.theme) || null).id; } catch (e) { return null; } })(),
     boss: (() => { const _b = { name: bossName, baseName: (bossData && bossData.baseName) || bossName, family: (themed && themed.theme) || null, hp: bossHp, maxHp: bossHp, defeated: false, isBoss: true }; try { require('../utils/BeastClassKit').assign(_b, rank, { boss: true }); } catch (e) {} return _b; })(), // Push #103k
     theme: (themed && themed.theme) || null,
-    nexusLoot: Math.floor((gate.nexusLoot || 1000) * 2), crystalLoot: Math.floor((gate.crystalLoot || 100) * 2),
+    nexusLoot: Math.floor((gate.nexusLoot || 1000) * 2), crystalLoot: Math.floor(unminedCrystals * 2),
+    minedCrystals: 0, mining: {}, // fresh floor attempts and mining accounting for the second dungeon
     accumulatedTreasure: { nexus: 0, crystals: 0 }, damageDealt: {}, monstersKilled: 0, calibrated: null, floorClearedAt: null, _wipeSalvaged: false,
     cleared: false, active: true, lootDistributed: false,
   });

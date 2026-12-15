@@ -761,7 +761,15 @@ module.exports = {
       let patternId = null;
       if (action === 'attack' && skillArg) {
         const pid = parseInt(String(skillArg).trim().replace(/^#/, '').split(' ')[0]); // Push #102: "#123" works too
-        if (!isNaN(pid) && pid >= 1 && pid <= 750) patternId = pid;
+        if (!isNaN(pid) && pid >= 1) patternId = pid;
+      }
+      // Refused patterns must never tick statuses, trigger initiative, or use
+      // a turn. The old ownership check ran after all three side effects.
+      if (patternId) {
+        const atk = require('../../rpg/utils/AttackPatternDB').generateAttack(patternId);
+        if (!atk) return sock.sendMessage(chatId, { text: '❌ Invalid attack pattern. Your turn was not used.' }, { quoted: msg });
+        if (!(player.attackPatterns?.owned || []).includes(patternId)) return sock.sendMessage(chatId, { text: `❌ You don't own Attack #${patternId}. Your turn was not used.` }, { quoted: msg });
+        if (!(player.attackPatterns?.equipped || []).includes(patternId)) return sock.sendMessage(chatId, { text: `❌ Attack #${patternId} is not equipped — equip it first: /attacks equip ${patternId}. Your turn was not used.` }, { quoted: msg });
       }
       // Show status at start of turn — tick damage/effects then display
       let _gateStatus = null;

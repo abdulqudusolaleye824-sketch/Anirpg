@@ -56,6 +56,8 @@ const DEFAULT_CMD_NAMES = {
   Knight:       'shield',   // /shield <skill>
   Monk:         'meditate', // /meditate <skill>
   Ranger:       'hunt',     // /hunt <skill>
+  Druid:        'wild',     // /wild <skill>
+  Monster:      'wild',     // Monster variants share the wild command
   Senku:        'science',  // /science <skill> — owner divine
   'Saiyan Warrior': 'ki',   // /ki <skill|form> — owner-granted custom class
   'Crimson Empress': 'reign', // /reign <skill> — owner-granted custom class

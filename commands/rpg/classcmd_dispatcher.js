@@ -70,7 +70,7 @@ module.exports = {
 
     // /skill (+aliases) is the universal entry point (skill.js forwards here) — always allowed through
     const UNIVERSAL_CMDS = new Set(['skill', 'skills', 'useskill', 'castskill', 'classcmd', 'skillcmd']);
-    const isMatchingCmd = UNIVERSAL_CMDS.has(usedCmd) || (usedCmd === playerCmd) || (className === 'Mage' && (usedCmd === 'call' || usedCmd === 'cast'));
+    const isMatchingCmd = UNIVERSAL_CMDS.has(usedCmd) || (usedCmd === playerCmd) || (className === 'Mage' && (usedCmd === 'call' || usedCmd === 'cast')) || (className === 'Monster' && usedCmd === 'cast'); // retain Monster's former /cast shortcut
 
     if (usedCmd && !isMatchingCmd) {
       // Player used a different class's command

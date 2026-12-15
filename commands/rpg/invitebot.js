@@ -3,6 +3,7 @@
 // Join one of our linked personalities to the group where the command was run.
 // The group invite code is never posted to the chat or sent to another user.
 const GroupAdmin = require('../../rpg/utils/GroupAdmin');
+const Perms = require('../../utils/permissions');
 const PM = require('../../bots/PersonalityManager');
 const MSM = require('../../bots/MultiSocketManager');
 
@@ -30,16 +31,19 @@ function resolveTarget(args, msg, sockets) {
 
 module.exports = {
   name: 'invitebot',
-  description: 'Invite a linked bot personality into this group (group admin or owner)',
+  description: 'Invite a linked bot personality into this group (bot owner only)',
   usage: '/invitebot <bot name or @mention>',
   async execute(sock, msg, args, getDatabase, saveDatabase, sender) {
     const chatId = msg.key?.remoteJid;
     const reply = text => sock.sendMessage(chatId, { text }, { quoted: msg });
     if (!chatId || !chatId.endsWith('@g.us')) return reply('❌ Use /invitebot inside the group you want the bot to join.');
 
-    // Avoid letting ordinary members make bots join groups without admin approval.
-    const gate = await GroupAdmin.requireGroupAdmin(sock, chatId, sender, getDatabase());
-    if (!gate.ok) return reply(gate.err || '❌ Group admin permission is required.');
+    // Only configured bot owners/co-owners may invite linked bots, even if
+    // the sender is a group admin or bot moderator. The bot still needs to be
+    // a group admin to read the invite code.
+    if (!Perms.isBotOwner(getDatabase(), sender)) return reply('❌ Only the bot owner can invite a bot.');
+    const gate = await GroupAdmin.requireBotAdmin(sock, chatId);
+    if (!gate.ok) return reply(gate.err || '❌ I need to be a group admin to invite a bot.');
 
     const sockets = MSM.getAllSockets() || {};
     const key = resolveTarget(args, msg, sockets);
