@@ -2238,12 +2238,22 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       // intervals. Persistent markers also block main-group auto-join.
       const _ownerDepartureRetry = setInterval(() => {
         if (botSockets[personalityKey] !== sock) { clearInterval(_ownerDepartureRetry); return; }
-        try { require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey)
+        try { require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey, saveDatabase)
           .then(r => { if (r.error || r.failed?.length) console.warn(`[OwnerDeparture] ${personalityKey} retry incomplete`, r.error || r.failed); })
           .catch(e => console.warn(`[OwnerDeparture] ${personalityKey}:`, e.message)); } catch (e) {}
       }, 60000);
       if (_ownerDepartureRetry.unref) _ownerDepartureRetry.unref();
-      setTimeout(() => { try { if (botSockets[personalityKey] === sock) require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey).catch(() => {}); } catch (e) {} }, 12000);
+      setTimeout(() => { try { if (botSockets[personalityKey] === sock) require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey, saveDatabase).catch(() => {}); } catch (e) {} }, 12000);
+      // Every bot independently scans its actual memberships at startup and
+      // hourly, including groups whose departure events were missed offline.
+      const _ownerPresenceScan = setInterval(() => {
+        if (botSockets[personalityKey] !== sock) { clearInterval(_ownerPresenceScan); return; }
+        try { require('../rpg/utils/OwnerDeparture').scan(sock, getDatabase(), personalityKey, saveDatabase)
+          .then(r => { if (r.error) console.warn(`[OwnerPresence] ${personalityKey}:`, r.error); })
+          .catch(e => console.warn(`[OwnerPresence] ${personalityKey}:`, e.message)); } catch (e) {}
+      }, 60 * 60 * 1000);
+      if (_ownerPresenceScan.unref) _ownerPresenceScan.unref();
+      setTimeout(() => { try { if (botSockets[personalityKey] === sock) require('../rpg/utils/OwnerDeparture').scan(sock, getDatabase(), personalityKey, saveDatabase).catch(() => {}); } catch (e) {} }, 25000);
       // Push #77/#79: auto-sweep of untracked groups is OPT-IN (db.groupGuardAuto).
       // Owner runs /gcsweep to preview + leave strays.
       setTimeout(() => {
@@ -2259,7 +2269,7 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       setTimeout(() => {
         try {
           if (botSockets[personalityKey] !== sock) return;
-          require('../rpg/utils/MainJoin').joinOneToMains(getDatabase(), sock, personalityKey)
+          require('../rpg/utils/MainJoin').joinOneToMains(getDatabase(), sock, personalityKey, saveDatabase)
             .then((r) => { const j = (r || []).filter((x) => x.status === 'joined'); if (j.length) console.log(`[MainJoin] ${personalityKey} auto-joined ${j.length} main group(s): ${j.map((x) => x.group).join(', ')}`); try { const AN = require('../rpg/utils/AdminNotices'); for (const x of (r || [])) if (x.groupId) AN.promoteAllBots(getAllSockets(), x.groupId).catch(() => {}); } catch (e) {} })
             .catch(() => {});
         } catch (e) {}
@@ -2345,11 +2355,17 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
     try {
       const GG = require('../rpg/utils/GroupGuard'); const db = getDatabase();
       const OD = require('../rpg/utils/OwnerDeparture');
-      // An authenticated add performed by the primary owner proves their
-      // return even if all bots were absent when they rejoined.
-      if (OD.blocked(db, chatId) && author && OD.isPrimaryOwner(db, author)) OD.clear(db, chatId, saveDatabase);
-      if (OD.blocked(db, chatId)) {
-        setTimeout(() => OD.reconcile(sock, getDatabase(), personalityKey).catch(() => {}), 3000);
+      // Fresh membership prevents bots staying after an add to an ownerless
+      // group. If metadata is incomplete, do not infer absence or greet yet.
+      let membership = author && OD.isPrimaryOwner(db, author) ? 'present' : 'unknown';
+      if (membership !== 'present') {
+        try { membership = OD.presence(db, chatId, await sock.groupMetadata(chatId)); } catch (e) {}
+      }
+      if (membership === 'present') OD.clear(db, chatId, saveDatabase);
+      else if (membership === 'absent') OD.mark(db, chatId, saveDatabase);
+      if (membership !== 'present') {
+        setTimeout(() => OD.scan(sock, getDatabase(), personalityKey, saveDatabase).catch(() => {}), 30000);
+        if (membership === 'absent') setTimeout(() => OD.reconcile(sock, getDatabase(), personalityKey, saveDatabase).catch(() => {}), 3000);
         return;
       }
       let allowed = GG.isAllowed(db, chatId, personalityKey);
@@ -2391,7 +2407,7 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       if ((participants || []).some(p => OD.isPrimaryOwner(db, p))) {
         if (action === 'remove') {
           OD.mark(db, chatId, saveDatabase);
-          for (const [key, s] of Object.entries(getAllSockets())) OD.reconcile(s, db, key).catch(e => console.warn('[OwnerDeparture]', key, e.message));
+          for (const [key, s] of Object.entries(getAllSockets())) OD.reconcile(s, db, key, saveDatabase).catch(e => console.warn('[OwnerDeparture]', key, e.message));
           return; // do not run the older staff-leave path that deletes tracking
         } else OD.clear(db, chatId, saveDatabase);
       }

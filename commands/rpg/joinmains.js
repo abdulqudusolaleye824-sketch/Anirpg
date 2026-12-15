@@ -41,7 +41,7 @@ module.exports = {
       }
       let results;
       try {
-        results = await MainJoin.joinAllToMain(db, g.groupId, link, { sock });
+        results = await MainJoin.joinAllToMain(db, g.groupId, link, { sock, saveDatabase });
       } catch (e) {
         results = [{ name: '?', status: 'failed', detail: String((e && e.message) || e).slice(0, 100) }];
       }

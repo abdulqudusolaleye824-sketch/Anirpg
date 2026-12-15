@@ -43,14 +43,13 @@ module.exports = {
     // a group admin to read the invite code.
     if (!Perms.isBotOwner(getDatabase(), sender)) return reply('❌ Only the bot owner can invite a bot.');
     const OD = require('../../rpg/utils/OwnerDeparture');
-    if (OD.blocked(getDatabase(), chatId)) {
-      // A command authored by the primary owner in this very group proves
-      // that they returned; other owners/mods cannot clear the marker.
-      if (OD.isPrimaryOwner(getDatabase(), sender)) OD.clear(getDatabase(), chatId, saveDatabase);
-      else return reply('❌ The primary owner left this group. Bots cannot rejoin until the owner returns.');
-    }
     const gate = await GroupAdmin.requireBotAdmin(sock, chatId);
     if (!gate.ok) return reply(gate.err || '❌ I need to be a group admin to invite a bot.');
+    // A command from the primary owner in this chat proves presence; another
+    // bot owner must provide fresh metadata proving that the primary owner is in it.
+    const ownerState = OD.isPrimaryOwner(getDatabase(), sender) ? 'present' : OD.presence(getDatabase(), chatId, gate.meta);
+    if (ownerState !== 'present') return reply(ownerState === 'absent' ? '❌ The primary bot owner is not in this group.' : '❌ I could not verify that the primary bot owner is in this group. Try again.');
+    if (OD.blocked(getDatabase(), chatId)) OD.clear(getDatabase(), chatId, saveDatabase);
 
     const sockets = MSM.getAllSockets() || {};
     const key = resolveTarget(args, msg, sockets);

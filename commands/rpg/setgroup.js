@@ -148,7 +148,7 @@ module.exports = {
     if (result.status === 'main') {
       try {
         const MainJoin = require('../../rpg/utils/MainJoin');
-        const jr = await MainJoin.joinAllToMain(db, chatId, inviteLink, { sock });
+        const jr = await MainJoin.joinAllToMain(db, chatId, inviteLink, { sock, saveDatabase });
         if (jr && jr.length) joinLines = `\n\n🤖 *Bot join:*\n${MainJoin.formatResults(jr)}`;
       } catch (e) {
         joinLines = `\n\n🤖 *Bot join:* skipped (${String((e && e.message) || e).slice(0, 80)})`;

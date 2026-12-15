@@ -1,3 +1,9 @@
+## 1.0.252 — conservative hourly owner checks and reward notices
+- Check connected bots' group memberships after reconnect and hourly; leave silently only when owner absence can be verified, retry departures and queue private owner notices. Unknown roster, identity and network results do not trigger departure. Offline bots wait until reconnect; WhatsApp response and device behavior remain unverified.
+- Require owner-presence verification before automatically joining registered main groups; protect invitation and guarded rejoin paths.
+- Show the quantity actually transferred for instant and confirmed equipment gifts.
+- Show the referral payout notice in daily rewards after it is earned.
+
 ## 1.0.251 — group visibility, subscription provenance and DM button test
 - Show connected-bot memberships in /gclist and both allowed and stray groups in /gcsweep, with explicit offline/failure reporting.
 - On an observed primary-owner group departure, record a no-rejoin marker and retry linked-bot departures, including main groups. Missed events while all bots were offline remain a limitation.

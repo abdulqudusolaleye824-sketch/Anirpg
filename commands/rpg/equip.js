@@ -409,7 +409,7 @@ module.exports = {
       recipient.inventory.items.push({ ..._item, acquiredAt: Date.now() });
       saveDatabase();
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(_item.type)} *${_item.name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(_item.type)} *${_item.name}*`)+` → *${recipient.name}*!\n⭐ Rarity: ${_item.rarity}\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${_item.name}` : `\n${UI.upsell()}`),
+        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(_item.type)} *${_item.name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(_item.type)} *${_item.name}*`)+`${(_item.count || 1) > 1 ? ` ×${_item.count}` : ''} → *${recipient.name}*!\n⭐ Rarity: ${_item.rarity}\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${_item.name}` : `\n${UI.upsell()}`),
         mentions: [p.recipientId]
       }, { quoted: msg });
     }
@@ -491,7 +491,7 @@ module.exports = {
       saveDatabase();
 
       return sock.sendMessage(chatId, {
-        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(item.type)} *${item.name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(item.type)} *${item.name}*`)+` → *${recipient.name}*!\n⭐ Rarity: ${item.rarity}\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${item.name}` : `\n${UI.upsell()}`),
+        text: (pro ? `${UI.PRO_BAR}\n🎁 *ITEM GIFTED!* 💎\n${UI.PRO_BAR}\n\n${getTypeEmoji(item.type)} *${item.name}*` : `🎁 *ITEM GIFTED!*\n${UI.FREE_BAR}\n\n${getTypeEmoji(item.type)} *${item.name}*`)+`${(item.count || 1) > 1 ? ` ×${item.count}` : ''} → *${recipient.name}*!\n⭐ Rarity: ${item.rarity}\n\n💌 They can use /items to see it.\n${FRAME}` + (pro ? `\n${UI.PRO_MINI}\n💎 *PRO KIT* — gifted ${item.name}` : `\n${UI.upsell()}`),
         mentions: [recipientId]
       }, { quoted: msg });
     }

@@ -64,7 +64,13 @@ module.exports = {
       if (typeof sock.groupGetInviteInfo === 'function') info = await sock.groupGetInviteInfo(code);
     } catch (e) { info = null; }
 
-    if (info?.id && require('../../rpg/utils/OwnerDeparture').blocked(db, info.id)) return sock.sendMessage(chatId, { text: '❌ The primary owner left that group. Bots cannot rejoin until the owner returns.' }, { quoted: msg });
+    const OD = require('../../rpg/utils/OwnerDeparture');
+    if (info?.id && OD.blocked(db, info.id)) {
+      let sockets = {}; try { sockets = MSM?.getAllSockets?.() || {}; } catch (e) {}
+      const state = await OD.verifyFromSockets(db, info.id, { ...sockets, current: sock });
+      if (state !== 'present') return sock.sendMessage(chatId, { text: '❌ The primary owner must be present in that group before bots can rejoin; their presence could not be confirmed.' }, { quoted: msg });
+      OD.clear(db, info.id, saveDatabase);
+    }
 
     const joined = store(db);
     if (info && info.id) {
@@ -96,8 +102,9 @@ module.exports = {
     // Invite info may have been unavailable before accepting. Never track a
     // blocked group as a successful join; leave and keep retrying on failure.
     if (require('../../rpg/utils/OwnerDeparture').blocked(db, groupId)) {
-      try { await sock.groupLeave(groupId); } catch (e) { console.warn('[joingc] blocked group leave failed:', e.message); }
-      return sock.sendMessage(chatId, { text: '❌ The primary owner left that group. The bot must leave; retries will continue if necessary.' }, { quoted: msg });
+      const key = resolveBotKey(sock) || String(sock.user?.id || 'bot');
+      await OD.reconcile(sock, db, key, saveDatabase);
+      return sock.sendMessage(chatId, { text: '❌ This group is guarded because the primary owner departed. Membership will be verified and the bot will leave if absence is confirmed.' }, { quoted: msg });
     }
     const dupAfter = Object.values(joined).find((e) => e && e.groupId === groupId);
     if (dupAfter) {

@@ -25,7 +25,12 @@ function _alreadyInMsg(err) {
 // opts.sock = a socket already in the group (used for fresh invite-code fallback).
 async function joinAllToMain(db, groupId, inviteLink, opts = {}) {
   const results = [];
-  if (require('./OwnerDeparture').blocked(db, groupId)) return [{ status: 'failed', name: 'Group', detail: 'primary owner left; automatic rejoin blocked' }];
+  const OD = require('./OwnerDeparture');
+  let existing = {}; try { existing = MSM.getAllSockets() || {}; } catch {}
+  if (opts.sock) existing = { ...existing, current: opts.sock };
+  const state = await OD.verifyFromSockets(db, groupId, existing);
+  if (state !== 'present') return [{ status: 'failed', name: 'Group', detail: state === 'absent' ? 'primary owner is absent' : 'primary owner membership could not be verified' }];
+  if (OD.blocked(db, groupId)) OD.clear(db, groupId, opts.saveDatabase);
   let code = _codeFromLink(inviteLink);
   // Fresh-code fallback when the stored link is missing/stale.
   if (!code && opts.sock && typeof opts.sock.groupInviteCode === 'function') {
@@ -80,7 +85,7 @@ function formatResults(results) {
 // Push #96h-z9: ONE bot (just connected) joins EVERY --main group it is not yet in.
 // Invite code: the stored link, else a fresh code fetched through any other connected bot
 // that is already a member (and the fresh link is persisted for next time).
-async function joinOneToMains(db, sock, key) {
+async function joinOneToMains(db, sock, key, saveDatabase) {
   const out = [];
   let mains = [];
   try { mains = (require('./AstralGroups').getAll(db) || []).filter((g) => g && g.isMain && g.groupId); } catch {}
@@ -88,7 +93,10 @@ async function joinOneToMains(db, sock, key) {
   let sockets = {}; try { sockets = MSM.getAllSockets() || {}; } catch {}
   for (const g of mains) {
     const label = g.groupName || g.type || String(g.groupId).slice(-12);
-    if (require('./OwnerDeparture').blocked(db, g.groupId)) { out.push({ group: label, groupId: g.groupId, status: 'blocked', detail: 'primary owner left' }); continue; }
+    const OD = require('./OwnerDeparture');
+    const state = await OD.verifyFromSockets(db, g.groupId, { ...sockets, current: sock });
+    if (state !== 'present') { out.push({ group: label, groupId: g.groupId, status: 'blocked', detail: state === 'absent' ? 'primary owner absent' : 'primary owner membership unverified' }); continue; }
+    if (OD.blocked(db, g.groupId)) OD.clear(db, g.groupId, saveDatabase);
     try { await sock.groupMetadata(g.groupId); out.push({ group: label, groupId: g.groupId, status: 'already' }); continue; } catch {}
     let code = _codeFromLink(g.inviteLink);
     if (!code) {

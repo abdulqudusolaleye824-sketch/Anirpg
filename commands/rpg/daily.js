@@ -156,13 +156,10 @@ module.exports = {
     const levelResult = LevelUpManager.checkAndApplyLevelUps(player, saveDatabase, sock, chatId);
     const levelUps = levelResult?.levelsGained || 0;
     // Referral: recruit hitting Lv.3 pays the referrer 10k Nexus immediately
+    let referralReward = null;
     try {
-      const _ref = require('../../rpg/utils/ReferralSystem').onLevelUp(db, player);
-      if (_ref) {
-        saveDatabase();
-        lines.push('');
-        lines.push(`🔗 *REFERRAL REWARD!* @${_ref.referrerId.split('@')[0]} earned *10,000 Nexus* — recruit *${_ref.recruitName}* hit Lv.3!`);
-      }
+      referralReward = require('../../rpg/utils/ReferralSystem').onLevelUp(db, player);
+      if (referralReward) saveDatabase();
     } catch (e) {}
 
     // Push #84: Pro daily — 50% chance (Push #88q, was 80%) of a 🛠️ Mending Stone (not guaranteed;
@@ -253,6 +250,10 @@ module.exports = {
       saveDatabase();
     }
 
+    if (referralReward) {
+      lines.push('');
+      lines.push(`🔗 *REFERRAL REWARD!* @${referralReward.referrerId.split('@')[0]} earned *${Number(referralReward.amount).toLocaleString()} Nexus* — recruit *${referralReward.recruitName}* hit Lv.3!`);
+    }
     if (levelUps > 0) {
       lines.push('');
       lines.push(`🎉 *LEVEL UP x${levelUps}!* → Now Level ${player.level}`);
@@ -266,7 +267,7 @@ module.exports = {
     lines.push(FRAME);
     if (!pro) lines.push(UI.upsell());
 
-    await sock.sendMessage(chatId, { text: lines.join('\n') }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: lines.join('\n'), ...(referralReward ? { mentions: [referralReward.referrerId] } : {}) }, { quoted: msg });
 
     // Achievement notifications
     if (achUnlocks.length > 0) {
