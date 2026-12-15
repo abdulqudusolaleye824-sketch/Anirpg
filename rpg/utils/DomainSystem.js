@@ -169,7 +169,9 @@ function unlock(player) {
   const cls = _cls(player) || 'Hunter';
   const idx = Math.floor(Math.random() * 10);
   const eff = effectFor(cls, idx);
-  player.domain = { unlocked: true, class: cls, idx, level: 1, name: eff.name, desc: '', spentUP: 0, unlockedAt: Date.now(), casts: 0, setup: 'name' };
+  const pending = Math.max(0, Math.floor(Number(player._pendingDomainLevelGains) || 0));
+  player.domain = { unlocked: true, class: cls, idx, level: Math.min(MAX_LEVEL, 1 + pending), name: eff.name, desc: '', spentUP: 0, unlockedAt: Date.now(), casts: 0, setup: 'name' };
+  delete player._pendingDomainLevelGains;
   return player.domain;
 }
 // ── Push #96d: DM setup prompts (name → description) — no command needed ──
@@ -685,7 +687,7 @@ function monsterTry(arena, monster, hunters = [], ctx = {}) {
 function onLevelUp(player, sock, chatId) {
   try {
     const d = unlock(player); if (!d) return null;
-    const text = [`🌌 *DOMAIN AWAKENED!*`, `👤 *${player.name}* (Lv.${player.level}) — the ${d.class} within you takes form.`, `✨ Your permanent domain: *${d.name}*`, ...describe(player), ``, `⚡ /domain expand (${CAST_ENERGY} energy, ${turnsFor(1)} turns at Lv.1) · 📈 /domain upgrade (10 UP → Lv.2)`, `✏️ /domain name <name> · /domain desc <text>`].join('\n');
+    const text = [`🌌 *DOMAIN AWAKENED!*`, `👤 *${player.name}* (Lv.${player.level}) — the ${d.class} within you takes form.`, `✨ Your permanent domain: *${d.name}* · Domain Lv.${d.level}`, ...describe(player), ``, `⚡ /domain expand (${costFor(d.level)} energy, ${turnsFor(d.level)} turns) · 📈 /domain upgrade`, `✏️ /domain name <name> · /domain desc <text>`].join('\n');
     if (sock) {
       // Push #96d: the awakening + name/description prompts always go to the hunter's DM.
       const dm = player.jid || player.id || null;

@@ -1,3 +1,7 @@
+## 1.0.250 — domain progression and raid magic power
+- Preserve levels gained after hunter Lv.20 when a domain awakens after a background multi-level gain; persist newly awakened domains and show their actual level.
+- Apply active Magic Power buffs to raid skill damage. Ancestral Avatar's separately reported immunity issue remains under investigation.
+
 ## 1.0.249 — bug cards and combat corrections
 - Try a view-once native envelope for bug-report DM buttons, with the existing readable command fallback; client rendering still requires verification.
 - Reject learned passives as active casts while keeping them available to skill-description lookups.

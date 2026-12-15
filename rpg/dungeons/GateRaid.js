@@ -40,6 +40,9 @@ function playerDamage(player, skillName = null, target = null) {
   let _tbAtk = 0; try { _tbAtk = require('../utils/UnifiedCombat').tempBuffPct(player, 'atk'); } catch (e) {}
   const atk = Math.floor(((player.stats?.atk || 10) + _gearAtkGR + (player.weapon?.attack || player.weapon?.bonus || 0) + (_pm74.atkFlat || 0)) * (1 + (_pm74.atk || 0) / 100) * ((_pm74.formAtk) || 1) * (1 + Math.max(-90, _tbAtk) / 100) * (1+require('../utils/UnifiedCombat').tempBuffPct(player,'damage')/100) * _gift * _auraGR.atk);
   let magicPower = player.stats?.magicPower || 0; try { magicPower = require('../utils/GearSystem').effectiveMagicPower(player); } catch (e) {} // Push #102h (BUG-081)
+  // Raid skill damage must use the same active Magic Power buff the stats
+  // card and domain calculation show (e.g. Ancestral Avatar).
+  try { const mpPct = require('../utils/UnifiedCombat').tempBuffPct(player, 'magicPower'); magicPower = Math.max(0, Math.floor(magicPower * (1 + mpPct / 100))); } catch (e) {}
   if (skillName) {
     // SkillCatalog: name / prefix / number, equipped OR library, and it tells
     // you the level that unlocks a locked skill. The old lookup demanded an

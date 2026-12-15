@@ -15,6 +15,7 @@ class LevelUpManager {
       return { leveledUp: false, levelsGained: 0, newSkills: [] };
     }
 
+    const startingLevel = Number(player.level) || 1;
     let levelsGained = 0;
     const newSkills = [];
     const skillUnlockLevels = [];
@@ -123,7 +124,19 @@ class LevelUpManager {
 
       // Domain progression is state, not a chat notification: always apply the level gain,
       // including background/async level-ups where no socket was supplied.
-      try { if (player.domain && player.domain.unlocked) { const before=Number(player.domain.level)||1; player.domain.level=Math.min(100,before+Math.max(1,levelsGained||1)); if(player.domain.level>before&&sock&&chatId) sock.sendMessage(chatId,{text:`🌌 *${player.name}*'s domain deepens — Domain Lv.${before} → *Lv.${player.domain.level}*.`}).catch(()=>{}); } } catch(e) {}
+      try {
+        if (player.domain && player.domain.unlocked) {
+          const before = Number(player.domain.level) || 1;
+          player.domain.level = Math.min(100, before + levelsGained);
+          if (player.domain.level > before && sock && chatId) sock.sendMessage(chatId, { text: `🌌 *${player.name}*'s domain deepens — Domain Lv.${before} → *Lv.${player.domain.level}*.` }).catch(() => {});
+        } else if (player.level >= 20) {
+          // Record only gains made after Lv.20 during this call. If no socket
+          // exists, the normal command handler awakens the domain later and
+          // consumes this counter; no historical levels are guessed.
+          const gains = Math.max(0, player.level - Math.max(20, startingLevel));
+          if (gains) player._pendingDomainLevelGains = Math.min(99, (Number(player._pendingDomainLevelGains) || 0) + gains);
+        }
+      } catch(e) {}
       if (saveDatabase) saveDatabase();
       console.log(`✨ ${player.name} leveled up ${levelsGained} time(s) to Level ${player.level}`);
       
@@ -135,7 +148,7 @@ class LevelUpManager {
       if (sock && chatId) {
         this.sendLevelUpNotification(player, levelsGained, newSkills, skillUnlockLevels, totalUPAwarded, classAssigned, sock, chatId, actualLevelGains);
         // Push #95: domain awakens at Lv.20 (DM for Pro, GC otherwise); new jobs become available every 5 levels.
-        try { require('./DomainSystem').onLevelUp(player, sock, chatId); } catch (e) {}
+        try { const d = require('./DomainSystem').onLevelUp(player, sock, chatId); if (d && saveDatabase) saveDatabase(); } catch (e) {}
         // Push #103b: every hunter level gained also raises the Domain +1 level; abnormalities' natural gift grows too.
         try {
           const CPl = require('./ClassPower');
