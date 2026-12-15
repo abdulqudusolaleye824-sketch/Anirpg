@@ -1,3 +1,10 @@
+## 1.0.249 — bug cards and combat corrections
+- Try a view-once native envelope for bug-report DM buttons, with the existing readable command fallback; client rendering still requires verification.
+- Reject learned passives as active casts while keeping them available to skill-description lookups.
+- Freeze, stun and paralysis present at the start of a raid turn block the affected monster from acting, including legacy boss attacks and support.
+- Explicit gear immunities cannot be bypassed by magic override; active domain shields prevent status refreshes as well as new applications.
+- Dice UNDER bets use the actual strict-inequality odds, reject impossible UNDER 1, and disclose lucky-break wins; this changes UNDER payout multipliers.
+
 ## 1.0.248 — owner-only bot invitations and combat fixes
 - /invitebot is limited to bot owners and configured co-owners; the sending bot must still be a group admin.
 - Register /wild for Druids and Monster variants while retaining the Monster /cast shortcut.

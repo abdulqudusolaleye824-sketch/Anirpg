@@ -20,7 +20,7 @@ class ImprovedCombat {
     // them. Replaces the old "exact match inside player.skills.active"
     // lookup, which is what produced "Skill not found" for library skills and
     // for every Monster-class player.
-    const res = SkillCatalog.resolveSkill(attacker, skillName, { allowLibrary: true });
+    const res = SkillCatalog.resolveCastSkill(attacker, skillName, { allowLibrary: true });
     if (!res.ok) {
       return { success: false, message: res.error, locked: !!res.locked };
     }

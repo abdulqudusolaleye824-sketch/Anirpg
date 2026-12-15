@@ -269,7 +269,7 @@ function _buildMove(player, skillQuery) {
     return { entry: null, pattern: atk, move: { ...atk, name: atk.name || `Attack #${n}` } };
   }
   const SC = require('./SkillCatalog');
-  const r = SC.resolveSkill(player, skillQuery, { allowLibrary: true });
+  const r = SC.resolveCastSkill(player, skillQuery, { allowLibrary: true });
   if (!r.ok) return { error: r.error };
   const entry = r.entry || SC.buildRoster(player).find(e => e.name === r.skill.name);
   if (!entry) return { error: 'That skill is not in your unlocked ladder — /skills' };

@@ -385,9 +385,12 @@ function tryApplyEffect(attack, attacker, defender) {
   let _turnCut = 0;
   try {
     const sd = require('./ArmoryStore').statusDefense(defender, attack.effect.type);
-    if (sd.blocked && !_mrOverride) { defender._lastStatusBlock = sd.reason; return null; }
+    if (sd.blocked && (sd.absolute || !_mrOverride)) { defender._lastStatusBlock = sd.reason; return null; }
     _turnCut = _mrOverride ? 0 : (sd.turnReduce || 0);
   } catch (e) {}
+  // Check domain protection before BOTH new application and refresh; an
+  // already-present status must not be extended while its owner is shielded.
+  try { const DS = require('./DomainSystem'); const d = DS.isShielded(defender); if (d) { defender._lastStatusBlock = `inside ${d.name} — immune to new status effects`; return null; } } catch (e) {}
   // Apply to defender
   if (!defender.statusEffects) defender.statusEffects = [];
   // Check existing — refresh
@@ -404,7 +407,6 @@ function tryApplyEffect(attack, attacker, defender) {
   if (String(attack.effect.type || '').toLowerCase() === 'poison') _dur = Math.max(4, _dur);
   // Push #97: gear turn-reduction STACKS (three −1 pieces = −3) with no floor — a status cut to 0 turns never lands.
   if (_turnCut) { _dur = _dur - _turnCut; if (_dur <= 0) { defender._lastStatusBlock = `gear cut ${attack.effect.type} to 0 turns`; return null; } }
-  try { const DS = require('./DomainSystem'); const d = DS.isShielded(defender); if (d) { defender._lastStatusBlock = `inside ${d.name} — immune to new status effects`; return null; } } catch (e) {} // Push #96g
   const eff = { type: attack.effect.type, duration: _dur, sourceAttack: attack.id, ...(Number(attack.effect.pctPerTurn)>0?{pctPerTurn:Number(attack.effect.pctPerTurn)}:{}), ...(attack.effect.crimsonDomain?{crimsonDomain:true}:{}), source:attack.effect.source||null };
   defender.statusEffects.push(eff);
   return eff;

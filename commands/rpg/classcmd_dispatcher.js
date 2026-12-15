@@ -123,7 +123,7 @@ ${FRAME}` + (pro ? '' : `\n${UI.upsell()}`)
     if (!skill) {
       const _why = player._skillResolveError; delete player._skillResolveError;
       return sock.sendMessage(chatId, {
-        text: _why && /🔒/.test(_why) ? _why : `❌ *${className}* doesn't know the skill *${skillName}*.\n\nUse */${playerCmd}* (no args) to see your class skills.`
+        text: _why && (/🔒/.test(_why) || /passive/i.test(_why)) ? _why : `❌ *${className}* doesn't know the skill *${skillName}*.\n\nUse */${playerCmd}* (no args) to see your class skills.`
       }, { quoted: msg });
     }
 
@@ -586,7 +586,7 @@ function findPlayerSkill(player, className, skillName) {
   // and it will not hand back a skill the player has not unlocked yet.
   try {
     const SC = require('../../rpg/utils/SkillCatalog');
-    const res = SC.resolveSkill(player, skillName, { allowLibrary: true });
+    const res = SC.resolveCastSkill(player, skillName, { allowLibrary: true });
     if (res.ok) return res.skill;
     player._skillResolveError = res.error;
     return null;

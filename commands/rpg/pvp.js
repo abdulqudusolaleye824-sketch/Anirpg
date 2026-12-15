@@ -389,6 +389,7 @@ module.exports = {
           try { await sock.sendMessage(chatId, { text: _berserkNote }); } catch (e) {}
         }
       } catch (e) {}
+      if (sub === 'skill') { const check = require('../../rpg/utils/SkillCatalog').resolveCastSkill(player, args.slice(1).join(' ') || args[1] || '', { allowLibrary: true }); if (check.passive) return sock.sendMessage(chatId, { text: check.error }, { quoted: msg }); }
       // Validate pattern choice: must be owned AND equipped (no free legendaries)
       if (sub === 'attack' && args[1] != null && String(args[1]).trim() !== '') {
         const _pid = parseInt(args[1]);
@@ -434,7 +435,7 @@ module.exports = {
       let _lockedSkill = null;
       if (sub === 'skill') {
         const SCv = require('../../rpg/utils/SkillCatalog');
-        const _res = SCv.resolveSkill(player, args.slice(1).join(' ') || args[1] || '', { allowLibrary: true });
+        const _res = SCv.resolveCastSkill(player, args.slice(1).join(' ') || args[1] || '', { allowLibrary: true });
         if (!_res.ok) {
           return sock.sendMessage(chatId, { text: `❌ ${_res.error}\n\n${player.energyColor || '💙'} Energy: ${player.stats?.energy || 0}/${player.stats?.maxEnergy || 0}` }, { quoted: msg });
         }
@@ -627,7 +628,7 @@ async function resolveTurn(sock, chatId, p1, p2, db, saveDatabase) {
       let SCm = null, entry = null;
       try {
         SCm = require('../../rpg/utils/SkillCatalog');
-        const r = SCm.resolveSkill(player, skillName, { allowLibrary: true });
+        const r = SCm.resolveCastSkill(player, skillName, { allowLibrary: true });
         if (r.ok) entry = r.entry || SCm.buildRoster(player).find(e => e.name === r.skill.name);
         if (entry && act.skillLevel) entry = { ...entry, level: act.skillLevel };
       } catch (e) {}

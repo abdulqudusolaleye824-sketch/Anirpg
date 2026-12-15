@@ -47,7 +47,7 @@ function playerDamage(player, skillName = null, target = null) {
     // "Skill *X* not found" (which is what the boss chamber did, and what
     // every Monster-class player hit constantly).
     const SC = require('../utils/SkillCatalog');
-    const res = SC.resolveSkill(player, skillName, { allowLibrary: true });
+    const res = SC.resolveCastSkill(player, skillName, { allowLibrary: true });
     if (!res.ok) return { damage: 0, blocked: true, reason: res.error, locked: !!res.locked };
     const skill = res.skill;
     let entry = res.entry;
@@ -1538,7 +1538,7 @@ function pickAggroTarget(gate, attackerJid, db, isBoss) {
 // member, may be the caster). Returns { ok, lines, healed, error }.
 function supportCast(caster, casterJid, target, targetJid, skillName, gate, db, opts = null) {
   const SC = require('../utils/SkillCatalog');
-  const res = SC.resolveSkill(caster, skillName, { allowLibrary: true });
+  const res = SC.resolveCastSkill(caster, skillName, { allowLibrary: true });
   if (!res.ok) return { ok: false, error: res.error };
   const skill = res.skill; let entry = res.entry || skill;
   try { const _SS = require('../utils/SaiyanSystem'); if (_SS.isSaiyan(caster) && entry) entry = _SS.prepareSkillEntry(entry, caster); } catch (e) {} // 12-02: Zenkai Surge etc. keep their dynamic contract in raid support casts

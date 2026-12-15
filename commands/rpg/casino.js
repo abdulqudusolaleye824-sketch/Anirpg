@@ -354,6 +354,12 @@ ${FRAME}`
       }, { quoted: msg });
     }
 
+    // An UNDER 1 prediction cannot win on a 1–100 die. Reject it before
+    // arming the cooldown or touching the balance.
+    if (game === 'dice' && String(args[2] || '').toLowerCase() === 'under' && parseInt(args[3], 10) === 1) {
+      return sock.sendMessage(chatId, { text: '❌ UNDER 1 cannot win on a 1–100 die. Choose UNDER 2–99 or OVER 1–99.' }, { quoted: msg });
+    }
+
     // ============================================
     // UPDATE LAST PLAY TIME (After validation)
     // ============================================
@@ -921,19 +927,14 @@ ${FRAME}`
       if (prediction === 'over' && roll > target) won = true;
       if (prediction === 'under' && roll < target) won = true;
 
-      // Calculate multiplier based on odds
-      let multiplier = 0;
-      if (prediction === 'over') {
-        const winChance = (100 - target) / 100;
-        multiplier = (0.98 / winChance); // 98% RTP (2% house edge)
-      } else {
-        const winChance = target / 100;
-        multiplier = (0.98 / winChance);
-      }
+      // Strict inequality: for UNDER N only rolls 1 through N-1 win.
+      // This is the base chance; casino boosts also affect actual returns.
+      const winChance = prediction === 'over' ? (100 - target) / 100 : (target - 1) / 100;
+      const multiplier = 0.98 / winChance;
 
-      // Ensure win is at least the bet (principal back) plus a tiny profit on extreme boundaries
-      // Math.floor at target=1 or 99 produces ~0.99x which would lose money on a "win"
-      if (!won && require('../../rpg/utils/CasinoBoost').luckyBreak(prediction === 'over' ? (100 - target) / 100 : target / 100)) won = true; // Push #97: +20% win rate
+      // A lucky break rescues a losing roll; don't claim the roll matched.
+      let lucky = false;
+      if (!won && require('../../rpg/utils/CasinoBoost').luckyBreak(winChance)) { won = true; lucky = true; }
       let winAmount = won ? Math.max(betAmount + 1, Math.floor(betAmount * multiplier)) : -betAmount;
       winAmount = winAmount > 0 ? require('../../rpg/utils/CasinoBoost').boostWin(winAmount, player) : winAmount; // Push #97: +40% winnings, Pro ×2
 
@@ -977,7 +978,7 @@ ${FRAME}
      🎲 ${roll} 🎲
 
 ${FRAME}
-${won ? `✅ YOU WIN! Roll is ${prediction} ${target}!` : `❌ YOU LOSE! Roll is not ${prediction} ${target}!`}
+${won ? (lucky ? `🍀 LUCKY BREAK! Roll missed, but your bet wins!` : `✅ YOU WIN! Roll is ${prediction} ${target}!`) : `❌ YOU LOSE! Roll is not ${prediction} ${target}!`}
 ${FRAME}
 💠 Bet: ${betAmount} Nexus
 🎰 Multiplier: ${multiplier.toFixed(2)}x
@@ -1019,7 +1020,7 @@ ${FRAME}`;
                 ? `✅ *YOU WIN!*`
                 : `❌ *YOU LOSE!*`,
               won
-                ? `Roll is ${prediction} ${target} — payout locked in!`
+                ? (lucky ? `🍀 Lucky break! The roll missed, but your bet wins.` : `Roll is ${prediction} ${target} — payout locked in!`)
                 : `Roll is not ${prediction} ${target} — better luck next time.`,
               ``,
               `🎰 Multiplier: ${multiplier.toFixed(2)}x`,

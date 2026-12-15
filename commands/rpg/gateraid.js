@@ -580,6 +580,7 @@ module.exports = {
     };
 
     if (action === 'attack' || action === 'skill') {
+      if (action === 'skill' && skillArg) { const check = require('../../rpg/utils/SkillCatalog').resolveCastSkill(player, String(skillArg).replace(/@\S+/g, '').trim(), { allowLibrary: true }); if (check.passive) return sock.sendMessage(chatId, { text: check.error }, { quoted: msg }); }
       sock = require('../../rpg/utils/PacedSock').paced(sock); // Push #103b/#103f: 2 s between combat messages
       if (!inRaid(gate, sender)) return sock.sendMessage(chatId, { text: '❌ You are not in this raid.' }, { quoted: msg });
       if (raidOver(gate)) return sock.sendMessage(chatId, { text: RAID_OVER_TEXT }, { quoted: msg });
@@ -771,6 +772,10 @@ module.exports = {
         if (!(player.attackPatterns?.owned || []).includes(patternId)) return sock.sendMessage(chatId, { text: `❌ You don't own Attack #${patternId}. Your turn was not used.` }, { quoted: msg });
         if (!(player.attackPatterns?.equipped || []).includes(patternId)) return sock.sendMessage(chatId, { text: `❌ Attack #${patternId} is not equipped — equip it first: /attacks equip ${patternId}. Your turn was not used.` }, { quoted: msg });
       }
+      // Capture control before decrementing durations: a one-turn freeze
+      // must still prevent this turn's initiative and counterattack.
+      let _monsterHeldAtStart = { canAct: true, reason: null };
+      try { _monsterHeldAtStart = require('../../rpg/utils/UnifiedCombat').canAct({ statusEffects: target?.statusEffects || [] }); } catch (e) {}
       // Show status at start of turn — tick damage/effects then display
       let _gateStatus = null;
       let _tickLogs = []; let _statusKilled = false;
@@ -903,8 +908,9 @@ module.exports = {
       // the normal counter-attack below still follows the hunter's strike.
       let _monActedFirst = false; // Push #88t: an initiative strike IS the monster's action this turn (no second attack)
       try {
-        const _goesFirst = _grCanAct.canAct && target && !target.defeated && (target.hp || 0) > 0 && GR.raidMonsterGoesFirst(target, player);
-        if (!_goesFirst && GR.raidMonsterGoesFirst.lastHeld && _grCanAct.canAct && target && !target.defeated) { try { await sock.sendMessage(chatId, { text: `⛓️ *${target.name}* is *${String(GR.raidMonsterGoesFirst.lastHeld).toUpperCase()}* — held in place, it cannot move first this turn.` }); } catch (e) {} }
+        const _goesFirst = _grCanAct.canAct && _monsterHeldAtStart.canAct && target && !target.defeated && (target.hp || 0) > 0 && GR.raidMonsterGoesFirst(target, player);
+        const _heldFirst = !_monsterHeldAtStart.canAct ? _monsterHeldAtStart.reason : GR.raidMonsterGoesFirst.lastHeld;
+        if (!_goesFirst && _heldFirst && _grCanAct.canAct && target && !target.defeated) { try { await sock.sendMessage(chatId, { text: `⛓️ *${target.name}* is *${String(_heldFirst).toUpperCase()}* — held in place, it cannot move first this turn.` }); } catch (e) {} }
         if (_goesFirst) {
           _monActedFirst = true;
           // Push #96h-e: SILENT initiative — the beast simply moves first; no speed talk.
@@ -1244,6 +1250,7 @@ module.exports = {
       // Monster counter-attack (frozen/stunned/paralyzed monsters lose their turn)
       let _monCanAct = { canAct: true, reason: null };
       try { _monCanAct = require('../../rpg/utils/UnifiedCombat').canAct({ statusEffects: target.statusEffects || [] }); } catch(e){}
+      if (!_monsterHeldAtStart.canAct) _monCanAct = _monsterHeldAtStart;
       if (_monActedFirst && _monCanAct.canAct) _monCanAct = { canAct: false, reason: 'initiative' }; // Push #88t: one action per turn
       // Push #103h (BUG-121): a teammate may have finished the beast while this hunter's strike messages were still
       // going out — the dead never counter-attack.
@@ -1329,7 +1336,7 @@ module.exports = {
         try { const _bp = target._kitLifesteal; if (_bp && dmgK > 0 && _bp.turns > 0) { const _h = Math.max(1, Math.floor(dmgK * _bp.pct / 100)); const _b0 = target.hp; target.hp = Math.min(target.maxHp || target.hp, target.hp + _h); _bp.turns--; if (_bp.turns <= 0) delete target._kitLifesteal; if (target.hp > _b0) await sock.sendMessage(chatId, { text: `🩸 *Blood Pact* — *${target.name}* drinks *${target.hp - _b0}* HP from the wound.` }); } } catch (e) {}
       }
       // Push #95: DOMAINS — bosses / B-rank+ monsters may expand a domain over the party.
-      try { const DS = require('../../rpg/utils/DomainSystem'); const _hunters = GR.livingMembers ? GR.livingMembers(gate, db) : [player]; const _nj = (j) => { try { return GR.GKM.normaliseJid(j) || String(j); } catch (e) { return String(j); } }; const _tl = DS.tick(DS.arenaOf(gate), { actor: _nj(sender), roster: ((gate.raid && gate.raid.members) || []).filter(m => (m.hp || 0) > 0).map(m => _nj(m.id)) }); if (_tl) await sock.sendMessage(chatId, { text: _tl }); const _ctxD = { boss: !!_fightingBoss, rank: gate.rank }; const _warn = DS.monsterWarn(DS.arenaOf(gate), target, _hunters, _ctxD); if (_warn) { await sock.sendMessage(chatId, { text: _warn, mentions: _hunters.map(h => h.jid).filter(Boolean) }).catch(() => {}); await new Promise(r => setTimeout(r, DS.DOMAIN_WARN_MS)); if ((target.hp || 0) > 0) { const _dl = DS.monsterTry(DS.arenaOf(gate), target, _hunters, { ..._ctxD, armed: true }); if (_dl) await DS.sendDomain(sock, chatId, _dl); } } } catch (e) {} // Push #103b: 10 s warning before a monster domain
+      try { const DS = require('../../rpg/utils/DomainSystem'); const _hunters = GR.livingMembers ? GR.livingMembers(gate, db) : [player]; const _nj = (j) => { try { return GR.GKM.normaliseJid(j) || String(j); } catch (e) { return String(j); } }; const _tl = DS.tick(DS.arenaOf(gate), { actor: _nj(sender), roster: ((gate.raid && gate.raid.members) || []).filter(m => (m.hp || 0) > 0).map(m => _nj(m.id)) }); if (_tl) await sock.sendMessage(chatId, { text: _tl }); const _ctxD = { boss: !!_fightingBoss, rank: gate.rank }; const _warn = (_monCanAct.canAct || _monCanAct.reason === 'initiative') ? DS.monsterWarn(DS.arenaOf(gate), target, _hunters, _ctxD) : null; if (_warn) { await sock.sendMessage(chatId, { text: _warn, mentions: _hunters.map(h => h.jid).filter(Boolean) }).catch(() => {}); await new Promise(r => setTimeout(r, DS.DOMAIN_WARN_MS)); if ((target.hp || 0) > 0) { const _dl = DS.monsterTry(DS.arenaOf(gate), target, _hunters, { ..._ctxD, armed: true }); if (_dl) await DS.sendDomain(sock, chatId, _dl); } } } catch (e) {} // Push #103b: 10 s warning before a monster domain
 
       try { const _lg = require('../../rpg/utils/PetManager').tickLastGift(player); if (_lg && _lg.healed > 0) await sock.sendMessage(chatId, { text: `✨ *Last Gift* (${_lg.from}): +${_lg.healed} HP regen · ${_lg.turnsLeft} turn${_lg.turnsLeft === 1 ? '' : 's'} left` }); } catch (e) {}
       if (_guardHit) {
@@ -1432,6 +1439,8 @@ module.exports = {
       gate.floorClearedAt = null; // Push #88w: engaging the boss = moving on
 
       const boss = gate.boss;
+      let _bossHeldAtStart = { canAct: true, reason: null };
+      try { _bossHeldAtStart = require('../../rpg/utils/UnifiedCombat').canAct({ statusEffects: boss.statusEffects || [] }); } catch (e) {}
       // Push #101 (BUG-019): the HUNTER's own statuses (blind, fear, burn…) count down on their boss turn too —
       // before this only the boss ticked here, so a 1-turn Blind lasted the whole boss fight.
       let _bossTickLogs = [];
@@ -1516,14 +1525,19 @@ module.exports = {
             lines.push(`💡 Elites fall with the boss — or thin them first with /party attack.`);
           }
         } catch (e) {}
+        let _bGuard = null, _bVictim = player, _bVictimJid = sender;
+        let _bossControl = _bossHeldAtStart;
+        try { if (_bossControl.canAct) _bossControl = UCgBoss.canAct({ statusEffects: boss.statusEffects || [] }); } catch (e) {}
+        if (!_bossControl.canAct) {
+          lines.push(`⛓️ *${boss.name}* is ${_bossControl.reason || 'held'} — no boss attack or support this turn.`);
+        } else {
         let _gDefGR2 = 0;
         try { _gDefGR2 = require('../../rpg/utils/GearSystem').getEquippedBonuses(player).def || 0; } catch (e) {}
         // Push #84: /guard intercept (boss) — resolved against the guardian's stats.
-        let _bGuard = null;
         try { const _ag = GR.pickAggroTarget(gate, sender, db, true); if (_ag) _bGuard = { guardian: _ag.player, guardianJid: _ag.jid, guardianName: _ag.name, aggro: true }; } catch (e) {}
         if (!_bGuard) { try { _bGuard = GR.takeGuard(gate, sender, db); } catch (e) { _bGuard = null; } }
-        const _bVictim = _bGuard ? _bGuard.guardian : player;
-        const _bVictimJid = _bGuard ? _bGuard.guardianJid : sender;
+        _bVictim = _bGuard ? _bGuard.guardian : player;
+        _bVictimJid = _bGuard ? _bGuard.guardianJid : sender;
         if (_bGuard) { try { _gDefGR2 = require('../../rpg/utils/GearSystem').getEquippedBonuses(_bVictim).def || 0; } catch (e) { _gDefGR2 = 0; } }
         const def = GR.effectiveDef(_bVictim, _bVictimJid); // Push #89
         // Push #88: the boss hits with its CALIBRATED atk (severity × floor), not a flat rank constant.
@@ -1548,6 +1562,7 @@ module.exports = {
         try { const _pl = GR.afterMonsterHit(_bVictim, boss, dmg); if (_pl.length) lines.push(..._pl); } catch (e) {}
         try { if (_bMove) { const _fx = require('../../rpg/utils/MonsterSkillFX').apply(boss, _bVictim, _bMove, dmg, { skipStatus: true }); if (_fx.lines.length) lines.push(..._fx.lines); } } catch (e) {} // Push #103k: kit drains / life-drinks
         try { const _bp = boss._kitLifesteal; if (_bp && dmg > 0 && _bp.turns > 0) { const _h = Math.max(1, Math.floor(dmg * _bp.pct / 100)); const _b0 = boss.hp; boss.hp = Math.min(boss.maxHp || boss.hp, boss.hp + _h); _bp.turns--; if (_bp.turns <= 0) delete boss._kitLifesteal; if (boss.hp > _b0) lines.push(`🩸 *Blood Pact* — *${boss.name}* drinks *${boss.hp - _b0}* HP from the wound.`); } } catch (e) {}
+        }
         const heal = GR.lifeSteal(player, result.damage);
         if (heal > 0) player.stats.hp = Math.min(_effMax(player), player.stats.hp + heal);
         if (heal > 0) lines.push(`💚 Lifesteal: +${heal} HP`);

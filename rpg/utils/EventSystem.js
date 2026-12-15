@@ -352,6 +352,7 @@ function _awardKill(db, ev, m, player, st, lines, how = null) {
   if (m.isBoss) _giveArtifact(st, m.artifact || _rollArtifact(ev, true), lines, _name(player)); else if (Math.random() < ARTIFACT_DROP) _giveArtifact(st, _rollArtifact(ev, false), lines, _name(player));
 }
 function attackMonster(db, player, targetId, skillName = null) {
+  if (skillName && !/^#?\d+$/.test(String(skillName).trim())) { const check = require('./SkillCatalog').resolveCastSkill(player, skillName, { allowLibrary: true }); if (check.passive) return { ok: false, error: check.error }; }
   const g = _guard(db, player); if (g.error) return { ok: false, error: g.error }; const { ev, st } = g;
   let m = targetId ? ev.monsters.find(x => x.id === Number(targetId)) : null;
   if (m && m.defeated) return { ok: false, error: `*${m.name}* is already dead.` };
@@ -450,7 +451,7 @@ function attackHunter(db, player, victim, skillName = null) {
   // Push #96h-z4: against a HUNTER a plain number is an ATTACK PATTERN (/attack @x 7 → pattern #7); skills are named (/cast @x Fireball).
   if (skillName && /^\d+$/.test(String(skillName).trim())) skillName = `#${String(skillName).trim()}`;
   if (skillName && /^#\d+$/.test(skillName)) { const pt = _patternOf(player, skillName); if (pt && pt.error) return { ok: false, error: pt.error }; }
-  else if (skillName) { try { const SC = require('./SkillCatalog'); const r = SC.resolveSkill(player, skillName, { allowLibrary: true }); if (!r.ok) return { ok: false, error: r.error }; skillName = r.skill.name; } catch (e) {} }
+  else if (skillName) { try { const SC = require('./SkillCatalog'); const r = SC.resolveCastSkill(player, skillName, { allowLibrary: true }); if (!r.ok) return { ok: false, error: r.error }; skillName = r.skill.name; } catch (e) {} }
   const me = _pid(player), you = _pid(victim); const pend = _pend(ev);
   // Retaliation: the victim answers an open challenge against them → resolve NOW.
   const open = pend[me];

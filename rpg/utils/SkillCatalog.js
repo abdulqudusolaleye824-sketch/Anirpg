@@ -1474,6 +1474,11 @@ function resolveSkill(player, query, opts = {}) {
   const cat = byName(roster);
   if (cat) {
     if (isUnlockedFor(player, cat)) {
+      // Passives are inspectable metadata, never entries in an active slot.
+      if (cat.isPassive || String(cat.type || '').toLowerCase() === 'passive') {
+        const passive = byName(player.skills.passive) || toPlayerSkill(player, cat);
+        return { ok: true, skill: passive, source: 'passive', entry: scaleEntry(cat, passive.level) };
+      }
       const fresh = toPlayerSkill(player, cat);
       (player.skills.active.length < (player.maxSkillSlots || 5) ? player.skills.active : player.availableSkills).push(fresh);
       return { ok: true, skill: fresh, source: 'catalog', entry: cat };
@@ -1485,6 +1490,17 @@ function resolveSkill(player, query, opts = {}) {
   try { if (_jobFuzzy) { const jr = _jobFuzzy.resolve(player, qRaw); if (jr) return jr; } } catch (e) {}
   const unlockedN = roster.filter(r => !r.isPassive && isUnlockedFor(player, r)).length;
   return { ok: false, error: `❌ Skill *${qRaw}* not found.\nYou have ${unlockedN} unlocked skills — list them with /skill.` };
+}
+
+// Resolve metadata normally, but all combat-cast entry points use this guard.
+function resolveCastSkill(player, query, opts = {}) {
+  const r = resolveSkill(player, query, opts);
+  if (!r.ok) return r;
+  const e = r.entry || r.skill || {};
+  if (r.source === 'passive' || e.isPassive || String(e.type || '').toLowerCase() === 'passive' || (r.skill && (r.skill.isPassive || String(r.skill.type || '').toLowerCase() === 'passive'))) {
+    return { ok: false, passive: true, error: `❌ *${e.name || r.skill.name}* is a passive skill — it works automatically and cannot be cast.` };
+  }
+  return r;
 }
 
 // ── Push #96h-z19: SUPPORT EFFECTS GROW WITH SKILL LEVEL ─────────────────────
@@ -1801,7 +1817,7 @@ module.exports = { supportLabel,  ricochetPct, isAoe, aoeSpreadMult, AOE_RE, AOE
   applyHpPercents, applyLifesteal, _lifestealPct, scaledSummary, scaleEntry, supportMult,
   SKILLS_PER_CLASS, UNLOCK_STEP, MAX_SKILL_LEVEL, SUPPORTED_STATUS,
   canonicalClassName, buildRoster, getRoster, EXPLICIT,
-  isUnlockedFor, syncPlayerSkills, resolveSkill,
+  isUnlockedFor, syncPlayerSkills, resolveSkill, resolveCastSkill,
   unlockedSkills, lockedSkills, passiveSkills,
   computeDamage, computeSkillDamage: computeDamage,
   effectiveCost, effectiveCooldownTurns, cooldownMs, skillUpgradeCost, levelBonus,

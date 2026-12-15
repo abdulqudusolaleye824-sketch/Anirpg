@@ -120,7 +120,7 @@ function act(db, lab, player, jid, targetId = null, skillQuery = null) {
   const t = (targetId && list.find(m => String(m.id) === String(targetId))) || list[0];
   let move = { name: 'Strike', power: 100, type: 'physical' }, entry = null;
   if (skillQuery) {
-    const r = SC.resolveSkill(player, skillQuery); if (!r.ok) return { ok: false, error: r.error || `❌ Unknown skill.` };
+    const r = SC.resolveCastSkill(player, skillQuery); if (!r.ok) return { ok: false, error: r.error || `❌ Unknown skill.` };
     entry = r.entry;
     try { const SS = require('./SaiyanSystem'); if (SS.isSaiyan(player)) { const _pre = SS.prepareSkillEntry(entry, player); Object.assign(entry, _pre); if (entry.saiyanEffect === 'transformForm') { const _tr = SS.cast(player, entry.formName || entry.name); lines.push(_tr.ok ? SS.transformationLine(_tr.form, player.name) : `❌ ${_tr.error}`); } else SS.noteSkillCast(player, entry); } } catch (e2) {} // DJO revamp
     move = { name: entry.name, power: entry.damagePct || 120, type: entry.element || 'physical' };

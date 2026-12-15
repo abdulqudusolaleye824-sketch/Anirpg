@@ -163,15 +163,21 @@ function _buildContent(bodyText, footerText, title, chunk, mentions, imageMessag
   return { interactiveMessage: im };
 }
 
-async function _relayChunk(sock, chatId, content, quoted, group) {
+async function _relayChunk(sock, chatId, content, quoted, group, viewOnceInteractive = false) {
   const nodes = [_bizNode()];
   if (!group) nodes.push(_botNode());
   const userJid = (sock.authState && sock.authState.creds && sock.authState.creds.me && sock.authState.creds.me.id) || (sock.user && sock.user.id);
   const genOpts = { logger: sock.logger, timestamp: new Date() };
   if (userJid) genOpts.userJid = userJid;
   if (quoted) genOpts.quoted = quoted;
-  const waMsg = _genWA(chatId, content, genOpts);
-  waMsg.message = _patchMd(waMsg.message);
+  // The opt-in view-once envelope is limited to the bug-report DM cards.
+  // Native delivery/visibility is controlled by WhatsApp and must be checked
+  // on a recipient device; a successful relay is not a rendering receipt.
+  const outgoing = viewOnceInteractive && !group
+    ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...content } } }
+    : content;
+  const waMsg = _genWA(chatId, outgoing, genOpts);
+  if (!(viewOnceInteractive && !group)) waMsg.message = _patchMd(waMsg.message);
   // Push #78: relayMessage bypassed the sendMessage wrapper → no pacing, no
   // rate-overlimit backoff, no empty guard. Under spam that is exactly where
   // the blank bubbles came from (a rate-limited interactive relays as an
@@ -351,7 +357,7 @@ async function sendButtons(sock, chatId, opts, quoted) {
         const hm = i === 0 ? headerMedia : null;
         if (hm && t0) body = `*${t0}*\n\n${body}`;
         const content = _buildContent(body, footer, hm ? null : t0, chunks[i], mentions, hm);
-        ids.push(await _relayChunk(sock, chatId, content, i === 0 ? quoted : null, group));
+        ids.push(await _relayChunk(sock, chatId, content, i === 0 ? quoted : null, group, o.viewOnceInteractive === true));
       }
       return { mode: headerMedia ? 'interactive-media' : 'interactive', chunks: chunks.length, ids };
     } catch (e) {

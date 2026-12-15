@@ -18,8 +18,8 @@ module.exports = {
     let B = null; try { B = require('../../utils/buttons'); } catch (e) {}
     for (const rec of pending) {
       const card = BT.ownerCard(rec); let sent = false;
-      try { if (B && B.sendButtons) { await B.sendButtons(sock, chatId, { text: card, buttons: B.quickReplies(BT.ownerButtons(rec)) }); sent = true; } } catch (e) { sent = false; }
-      if (!sent) { try { await sock.sendMessage(chatId, { text: `${card}\n\n/bug log ${rec.id}\n/bug dismiss ${rec.id}\n/bug ban ${rec.id}` }); } catch (e) {} }
+      try { if (B && B.sendButtons) { const result = await B.sendButtons(sock, chatId, { text: card, buttons: B.quickReplies(BT.ownerButtons(rec)), viewOnceInteractive: true }); sent = !!result && result.mode !== 'dropped'; } } catch (e) { sent = false; }
+      if (!sent) { try { await sock.sendMessage(chatId, { text: `${card}\n\n/bug log ${rec.id}\n/bug dismiss ${rec.id}\n/bug ban ${rec.id}\n/bug reply ${rec.id}` }); } catch (e) {} }
       await new Promise(r => setTimeout(r, 400));
     }
   },

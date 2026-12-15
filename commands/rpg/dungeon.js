@@ -1265,6 +1265,7 @@ module.exports = {
 
         const skillName = args.slice(1).join(' ').toLowerCase();
         if (!skillName) return sock.sendMessage(chatId, { text: '❌ Usage: /<classcmd> [skill]' }, { quoted: msg });
+        { const check = require('../../rpg/utils/SkillCatalog').resolveCastSkill(player, skillName, { allowLibrary: true }); if (check.passive) return sock.sendMessage(chatId, { text: check.error }, { quoted: msg }); }
 
         // Push #103b: SUMMONS (corpses · horde · totems · possession) — multi-message lore, no turn spent
         try {
@@ -1411,6 +1412,7 @@ module.exports = {
 
       const skillName = args.slice(1).join(' ').replace(/@\S+/g, '').trim().toLowerCase();
       if (!skillName) return sock.sendMessage(chatId, { text: '❌ Usage: /<classcmd> [skill]' }, { quoted: msg });
+        { const check = require('../../rpg/utils/SkillCatalog').resolveCastSkill(player, skillName, { allowLibrary: true }); if (check.passive) return sock.sendMessage(chatId, { text: check.error }, { quoted: msg }); }
 
       const dungeon = party.dungeon;
       const monster = dungeon.currentMonster;

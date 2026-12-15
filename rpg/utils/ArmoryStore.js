@@ -446,10 +446,12 @@ function mendShare(player, totalPct = 100) {
 function statusDefense(defender, type) {
   const t = String(type || '').toLowerCase();
   let turnReduce = 0;
-  for (const p of Object.values((defender && defender.equippedGear) || {})) {
-    if (!p) continue;
-    if (Array.isArray(p.immune) && p.immune.includes(t)) return { blocked: true, reason: `${p.emoji || '🛡️'} ${p.name} is immune`, turnReduce: 0 };
-    for (const r of p.resist || []) if (r.type === t && Math.random() * 100 < (r.chance || 0)) return { blocked: true, reason: `${p.emoji || '🛡️'} ${p.name} shrugged it off`, turnReduce: 0 };
+  const pieces = Object.values((defender && defender.equippedGear) || {}).filter(Boolean);
+  // Guaranteed immunities take precedence over a different piece's resistance
+  // roll: magic-power override may break resistance, never explicit immunity.
+  for (const p of pieces) if (Array.isArray(p.immune) && p.immune.some(x => String(x).toLowerCase() === t)) return { blocked: true, absolute: true, reason: `${p.emoji || '🛡️'} ${p.name} is immune`, turnReduce: 0 };
+  for (const p of pieces) {
+    for (const r of p.resist || []) if (r.type === t && Math.random() * 100 < (r.chance || 0)) return { blocked: true, absolute: false, reason: `${p.emoji || '🛡️'} ${p.name} shrugged it off`, turnReduce: 0 };
     turnReduce += Number(p.turnReduce) || 0; // Push #97: stacks across every equipped piece
   }
   return { blocked: false, turnReduce };
