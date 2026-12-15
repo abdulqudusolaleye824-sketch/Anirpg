@@ -1,3 +1,10 @@
+## 1.0.251 — group visibility, subscription provenance and DM button test
+- Show connected-bot memberships in /gclist and both allowed and stray groups in /gcsweep, with explicit offline/failure reporting.
+- On an observed primary-owner group departure, record a no-rejoin marker and retry linked-bot departures, including main groups. Missed events while all bots were offline remain a limitation.
+- Owner-only DM /viewpro uses the owner's recent /prousers snapshot and displays recorded Pro and BP funding; unrecorded historical sources remain unknown.
+- Track new PC provenance and make future Battle Pass PC returns spendable but non-transferable; pre-existing balances remain unchanged.
+- Try a versioned direct native-flow shape for bug-report DM buttons; retain readable actions and add /buttontest platforms. Actual rendering and taps require device testing.
+
 ## 1.0.250 — domain progression and raid magic power
 - Preserve levels gained after hunter Lv.20 when a domain awakens after a background multi-level gain; persist newly awakened domains and show their actual level.
 - Apply active Magic Power buffs to raid skill damage. Ancestral Avatar's separately reported immunity issue remains under investigation.

@@ -70,7 +70,7 @@ module.exports = {
       let sent = false;
       try {
         const B = require('../../utils/buttons');
-        if (B && B.sendButtons) { const result = await B.sendButtons(sock, t, { text: card, buttons: B.quickReplies(BT.ownerButtons(rec)), viewOnceInteractive: true }); sent = !!result && result.mode !== 'dropped'; }
+        if (B && B.sendButtons) { const result = await B.sendButtons(sock, t, { text: card, buttons: B.quickReplies(BT.ownerButtons(rec)), directInteractive: true, nativeVersionOne: true, fullBiz: true, omitBotNode: true }); sent = !!result && result.mode !== 'dropped'; }
       } catch (e) { sent = false; }
       if (!sent) {
         try { await sock.sendMessage(t, { text: `${card}\n\n/bug log ${rec.id}\n/bug dismiss ${rec.id}\n/bug ban ${rec.id}\n/bug reply ${rec.id}` }); } catch (e) { console.warn(`[BUG] could not DM ${t}: ${e.message}`); }

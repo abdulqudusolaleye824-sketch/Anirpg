@@ -64,6 +64,8 @@ module.exports = {
       if (typeof sock.groupGetInviteInfo === 'function') info = await sock.groupGetInviteInfo(code);
     } catch (e) { info = null; }
 
+    if (info?.id && require('../../rpg/utils/OwnerDeparture').blocked(db, info.id)) return sock.sendMessage(chatId, { text: '❌ The primary owner left that group. Bots cannot rejoin until the owner returns.' }, { quoted: msg });
+
     const joined = store(db);
     if (info && info.id) {
       const dup = Object.values(joined).find((e) => e && e.groupId === info.id);
@@ -91,6 +93,12 @@ module.exports = {
       }, { quoted: msg });
     }
 
+    // Invite info may have been unavailable before accepting. Never track a
+    // blocked group as a successful join; leave and keep retrying on failure.
+    if (require('../../rpg/utils/OwnerDeparture').blocked(db, groupId)) {
+      try { await sock.groupLeave(groupId); } catch (e) { console.warn('[joingc] blocked group leave failed:', e.message); }
+      return sock.sendMessage(chatId, { text: '❌ The primary owner left that group. The bot must leave; retries will continue if necessary.' }, { quoted: msg });
+    }
     const dupAfter = Object.values(joined).find((e) => e && e.groupId === groupId);
     if (dupAfter) {
       return sock.sendMessage(chatId, {

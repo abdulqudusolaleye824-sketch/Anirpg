@@ -101,7 +101,7 @@ function getPassState(player) {
   const bp = player.battlePass;
   // Push #102g: GLOBAL 30-day seasons (see Seasons.js). New season → fresh pass; Premium is per season.
   try {
-    require('./Seasons').roll(bp, 'bp', (b) => { b.xp = 0; b.level = 1; b.premium = false; b.premiumSince = null; b.claimed = []; });
+    require('./Seasons').roll(bp, 'bp', (b) => { b.xp = 0; b.level = 1; b.premium = false; b.premiumSince = null; delete b.premiumPurchase; b.claimed = []; });
   } catch (e) {
     if (bp.seasonId == null) { bp.seasonId = 'bp-1'; bp.xp = 0; bp.level = 1; bp.premium = false; bp.claimed = []; }
   }

@@ -30,13 +30,16 @@ module.exports = {
     if (bare(targetJid) === bare(sender) || bare(targetJid) === bare(me.jid)) return sock.sendMessage(chatId, { text: '❌ You cannot gift yourself.' }, { quoted: msg });
     try { const Perms = require('../../utils/permissions'); if (Perms.isBotOwner(db, targetJid)) return sock.sendMessage(chatId, { text: '❌ That hunter cannot receive gifts.' }, { quoted: msg }); } catch (e) {}
     const them = OG.findUser(db, targetJid);
+    if (them && them === me) return sock.sendMessage(chatId, { text: '❌ You cannot gift yourself.' }, { quoted: msg });
     if (!them || !them.name) return sock.sendMessage(chatId, { text: '❌ That hunter is not registered.' }, { quoted: msg });
 
     const have = Math.floor(Number(me.procoin) || 0);
     if (have < amount) return sock.sendMessage(chatId, { text: `❌ Not enough Procoin.\nNeed: *${amount.toLocaleString()} PC* · Have: *${have.toLocaleString()} PC*` }, { quoted: msg });
 
-    me.procoin = have - amount;
-    them.procoin = Math.floor(Number(them.procoin) || 0) + amount;
+    const wallet = require('../../rpg/utils/ProcoinWallet');
+    const transferable = wallet.available(me);
+    if (amount > transferable) return sock.sendMessage(chatId, { text: `❌ Only *${transferable.toLocaleString()} PC* is transferable. Battle Pass returns can be spent but cannot be gifted.` }, { quoted: msg });
+    wallet.transfer(me, them, amount, me.jid || sender);
     try { const TL = require('../../rpg/utils/TransactionLog'); TL.logSpend && TL.logSpend(me, 'gift_pc_out', 0, 0, `${amount} PC → ${them.name}`); } catch (e) {}
     if (!Array.isArray(db.giftLog)) db.giftLog = [];
     db.giftLog.push({ from: me.jid || sender, to: them.jid || targetJid, amount, at: Date.now() });

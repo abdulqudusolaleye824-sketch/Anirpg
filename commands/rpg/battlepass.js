@@ -151,7 +151,7 @@ module.exports = {
           ``,
           `💰 *PREMIUM REFUND TRACK:*`,
           `• Unlock Premium for **3,000 PC** (₦6,000) (/bp buy)`,
-          `• Every premium tier returns **150 PC** (the full 3,000 PC back by Tier 40!) + **90,000 💠** and **14,000 💎** extra per tier.`,
+          `• Every premium tier returns **150 PC** (spendable, not transferable; full 3,000 PC back by Tier 40!) + **90,000 💠** and **14,000 💎** extra per tier.`,
         ],
         proLines: [`💎 *PRO TRACK*`, `  ⚡ Rate: **${expRate}** · ✅ ${claimedN}/${unlockedN} claimed`],
         tip: '/bp to view your tiers',
@@ -171,9 +171,11 @@ module.exports = {
         }, { quoted: msg });
       }
 
-      player.procoin -= BP_COST_PC;
+      const bpSources = require('../../rpg/utils/ProcoinWallet').spend(player, BP_COST_PC);
       try { require('../../rpg/utils/TransactionLog').logTransaction(player, { type: 'prostore_buy', amount: BP_COST_PC, currency: 'PC', note: `Battle Pass Premium (/bp buy)` }); } catch (e) {};
       bp.premium = true;
+      bp.premiumSince = Date.now();
+      bp.premiumPurchase = { at: bp.premiumSince, method: '/bp buy', cost: BP_COST_PC, sources: bpSources };
       saveDatabase();
       return sock.sendMessage(chatId, {
         text: `${FRAME}\n🌟 *PREMIUM BATTLE PASS ACTIVATED!*\n${FRAME}\n\n✅ Premium Track Unlocked for ${BP_COST_PC} PC!\nAll 20 locked levels can now be claimed!\n\n🔥 **2x BP EXP Boost Activated!**\n💡 Every premium tier returns 150 PC + 90,000 💠 + 14,000 💎 — the pass pays itself back by Tier 40!\n${FRAME}`
@@ -205,7 +207,7 @@ module.exports = {
           player.nexus = player.gold;
           player.manaCrystals = (player.manaCrystals || 0) + r.stones;
           player.manaStones = player.manaCrystals;
-          if (r.pc > 0) player.procoin = (player.procoin || 0) + r.pc;
+          if (r.pc > 0) require('../../rpg/utils/ProcoinWallet').credit(player, r.pc, { source: 'battlepass_return', transferable: false, season: bp.seasonId });
           _logN += r.gold || 0; _logC += r.stones || 0; _logP += r.pc || 0;
           if (r.item) addItemToInventory(player, r.item);
 
@@ -260,7 +262,7 @@ module.exports = {
       player.nexus = player.gold;
       player.manaCrystals = (player.manaCrystals || 0) + r.stones;
       player.manaStones = player.manaCrystals;
-      if (r.pc > 0) player.procoin = (player.procoin || 0) + r.pc;
+      if (r.pc > 0) require('../../rpg/utils/ProcoinWallet').credit(player, r.pc, { source: 'battlepass_return', transferable: false, season: bp.seasonId });
       if ((r.gold || 0) > 0) {
         try { require('../../rpg/utils/TransactionLog').logTransaction(player, { type: 'bp_claim', amount: r.gold, currency: '💠', note: `tier ${targetLvl}` }); } catch (e) {};
       }

@@ -42,6 +42,13 @@ module.exports = {
     // the sender is a group admin or bot moderator. The bot still needs to be
     // a group admin to read the invite code.
     if (!Perms.isBotOwner(getDatabase(), sender)) return reply('❌ Only the bot owner can invite a bot.');
+    const OD = require('../../rpg/utils/OwnerDeparture');
+    if (OD.blocked(getDatabase(), chatId)) {
+      // A command authored by the primary owner in this very group proves
+      // that they returned; other owners/mods cannot clear the marker.
+      if (OD.isPrimaryOwner(getDatabase(), sender)) OD.clear(getDatabase(), chatId, saveDatabase);
+      else return reply('❌ The primary owner left this group. Bots cannot rejoin until the owner returns.');
+    }
     const gate = await GroupAdmin.requireBotAdmin(sock, chatId);
     if (!gate.ok) return reply(gate.err || '❌ I need to be a group admin to invite a bot.');
 

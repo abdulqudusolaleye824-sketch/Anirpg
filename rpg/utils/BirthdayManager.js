@@ -54,6 +54,7 @@ function grantBirthdayPro(player, now = Date.now()) {
   if (!player.proTier) player.proTier = 'birthday';
   if (!wasPro) player.proActivatedAt = now;
   player.birthdayProGrantedAt = now;
+  require('./ProcoinWallet').recordPro(player, { kind: 'birthday', at: now, expiresAt: player.proExpiresAt }, wasPro);
   try { require('./TransactionLog').logTransaction(player, { type: 'birthday_pro', amount: 1, currency: 'day', note: '24h Pro birthday gift' }); } catch (e) {}
   return { wasPro, until: player.proExpiresAt };
 }

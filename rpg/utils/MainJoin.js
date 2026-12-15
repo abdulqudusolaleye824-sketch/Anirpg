@@ -25,6 +25,7 @@ function _alreadyInMsg(err) {
 // opts.sock = a socket already in the group (used for fresh invite-code fallback).
 async function joinAllToMain(db, groupId, inviteLink, opts = {}) {
   const results = [];
+  if (require('./OwnerDeparture').blocked(db, groupId)) return [{ status: 'failed', name: 'Group', detail: 'primary owner left; automatic rejoin blocked' }];
   let code = _codeFromLink(inviteLink);
   // Fresh-code fallback when the stored link is missing/stale.
   if (!code && opts.sock && typeof opts.sock.groupInviteCode === 'function') {
@@ -56,6 +57,7 @@ async function joinAllToMain(db, groupId, inviteLink, opts = {}) {
       results.push({ key, name, status: 'failed', detail: 'no invite link available' });
       continue;
     }
+    if (require('./OwnerDeparture').blocked(db, groupId)) { results.push({ key, name, status: 'failed', detail: 'primary owner left; rejoin blocked' }); continue; }
     try {
       await sock.groupAcceptInvite(code);
       results.push({ key, name, status: 'joined', detail: 'joined now' });
@@ -86,6 +88,7 @@ async function joinOneToMains(db, sock, key) {
   let sockets = {}; try { sockets = MSM.getAllSockets() || {}; } catch {}
   for (const g of mains) {
     const label = g.groupName || g.type || String(g.groupId).slice(-12);
+    if (require('./OwnerDeparture').blocked(db, g.groupId)) { out.push({ group: label, groupId: g.groupId, status: 'blocked', detail: 'primary owner left' }); continue; }
     try { await sock.groupMetadata(g.groupId); out.push({ group: label, groupId: g.groupId, status: 'already' }); continue; } catch {}
     let code = _codeFromLink(g.inviteLink);
     if (!code) {
@@ -95,6 +98,7 @@ async function joinOneToMains(db, sock, key) {
       }
     }
     if (!code) { out.push({ group: label, status: 'failed', detail: 'no invite link' }); continue; }
+    if (require('./OwnerDeparture').blocked(db, g.groupId)) { out.push({ group: label, groupId: g.groupId, status: 'blocked', detail: 'primary owner left' }); continue; }
     try { await sock.groupAcceptInvite(code); out.push({ group: label, groupId: g.groupId, status: 'joined' }); }
     catch (e) { out.push({ group: label, status: _alreadyInMsg(e) ? 'already' : 'failed', detail: String((e && e.message) || e).slice(0, 100) }); }
     await sleep(1200);

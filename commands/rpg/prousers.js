@@ -30,16 +30,7 @@ module.exports = {
     const chatId = msg.key.remoteJid;
     const db = getDatabase();
 
-    const now = Date.now();
-    const proUsers = Object.entries(db.users || {})
-      .filter(([, u]) => u && (u.isPro || u.proStatus) && u.proExpiresAt && u.proExpiresAt > now)
-      .map(([key, u]) => ({
-        key,
-        bare: cleanBare(key),
-        user: u,
-        expiresAt: u.proExpiresAt || 0,
-      }))
-      .sort((a, b) => b.expiresAt - a.expiresAt);
+    const proUsers = require('../../rpg/utils/ProUserList').list(db);
 
     let txt = `━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👑 *ASTRA PRO HUNTERS* 👑\n━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
     txt += `🌟 Total Pro Members: *${proUsers.length}*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
@@ -79,5 +70,6 @@ module.exports = {
       text: txt,
       mentions: [...new Set(mentions)],
     }, { quoted: msg });
+    require('../../rpg/utils/ProUserList').remember(sender, proUsers);
   }
 };

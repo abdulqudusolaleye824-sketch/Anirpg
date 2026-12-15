@@ -94,19 +94,21 @@ async function sweep(sock, db, personalityKey = '?', opts = {}) {
   _lastSweep[personalityKey] = now;
   let groups = {};
   try { groups = await sock.groupFetchAllParticipating(); } catch (e) { return { checked: 0, left: [], error: e.message }; }
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return { checked: 0, left: [], error: 'invalid group list from WhatsApp' };
   const c = classify(db, groups, personalityKey && personalityKey !== '?' ? personalityKey : undefined);
   const left = [];
-  if (opts.dryRun) return { checked: Object.keys(groups).length, left: [], wouldLeave: c.leave.map((id) => ({ id, name: groups[id]?.subject || '' })) };
+  const failed = [];
+  if (opts.dryRun) return { checked: Object.keys(groups).length, left: [], wouldLeave: c.leave.map((id) => ({ id, name: groups[id]?.subject || '' })), kept: c.keep.map((id) => ({ id, name: groups[id]?.subject || '' })) };
   for (const gid of c.leave) {
     try {
       try { await sock.sendMessage(gid, { text: '👋 This group is not registered with the Astra network. Bots only stay in groups added by a moderator via /joingc or /setgroup.' }); } catch (e) {}
       await sock.groupLeave(gid);
       left.push({ id: gid, name: groups[gid]?.subject || '' });
       console.log(`[GroupGuard] left ${gid} (sweep:${personalityKey})`);
-    } catch (e) { console.error(`[GroupGuard] leave ${gid} failed:`, e.message); }
+    } catch (e) { failed.push({ id: gid, name: groups[gid]?.subject || '', error: String(e?.message || e) }); console.error(`[GroupGuard] leave ${gid} failed:`, e.message); }
     await new Promise((r) => setTimeout(r, 1500));
   }
-  return { checked: Object.keys(groups).length, left };
+  return { checked: Object.keys(groups).length, left, failed };
 }
 
 // Push #96h-v: an Owner adding a bot by hand == /joingc for that bot (tracked, lowest free serial).

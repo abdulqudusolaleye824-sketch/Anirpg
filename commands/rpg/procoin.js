@@ -122,7 +122,7 @@ module.exports = {
       }
 
       initProcoin(targetPlayer);
-      targetPlayer.procoin += amount;
+      require('../../rpg/utils/ProcoinWallet').credit(targetPlayer, amount, { source: 'owner_grant', actor: sender });
       saveDatabase(db);
 
       const grantorName = db.users?.[normaliseJid(sender)]?.name || 'System';
@@ -164,6 +164,8 @@ module.exports = {
         ``,
         `👤 *${player.name}*`,
         `💠 *Procoin (PC):* ${player.procoin.toLocaleString()} PC`,
+        `🎁 Transferable: ${require('../../rpg/utils/ProcoinWallet').available(player).toLocaleString()} PC`,
+        `🔒 Battle Pass return PC can be spent, but not gifted.`,
         privNote,
         FRAME,
         ...(pro ? [UI.PRO_MINI, `💎 *PRO MINT* — ${player.procoin.toLocaleString()} PC`] : [UI.upsell()]),

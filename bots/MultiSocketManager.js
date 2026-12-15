@@ -2234,6 +2234,16 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
     } else if (connection === 'open') {
       sock._openAt = Date.now(); // Push #88g: settle-window anchor for the first group sends
       try { _notifyLinkSubscribers(personalityKey, `✅ *${displayName}* is linked and online!`); } catch (e) {}
+      // Retry confirmed primary-owner departures after each reconnect and at
+      // intervals. Persistent markers also block main-group auto-join.
+      const _ownerDepartureRetry = setInterval(() => {
+        if (botSockets[personalityKey] !== sock) { clearInterval(_ownerDepartureRetry); return; }
+        try { require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey)
+          .then(r => { if (r.error || r.failed?.length) console.warn(`[OwnerDeparture] ${personalityKey} retry incomplete`, r.error || r.failed); })
+          .catch(e => console.warn(`[OwnerDeparture] ${personalityKey}:`, e.message)); } catch (e) {}
+      }, 60000);
+      if (_ownerDepartureRetry.unref) _ownerDepartureRetry.unref();
+      setTimeout(() => { try { if (botSockets[personalityKey] === sock) require('../rpg/utils/OwnerDeparture').reconcile(sock, getDatabase(), personalityKey).catch(() => {}); } catch (e) {} }, 12000);
       // Push #77/#79: auto-sweep of untracked groups is OPT-IN (db.groupGuardAuto).
       // Owner runs /gcsweep to preview + leave strays.
       setTimeout(() => {
@@ -2334,6 +2344,14 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
   async function _onAddedHere(chatId, author) {
     try {
       const GG = require('../rpg/utils/GroupGuard'); const db = getDatabase();
+      const OD = require('../rpg/utils/OwnerDeparture');
+      // An authenticated add performed by the primary owner proves their
+      // return even if all bots were absent when they rejoined.
+      if (OD.blocked(db, chatId) && author && OD.isPrimaryOwner(db, author)) OD.clear(db, chatId, saveDatabase);
+      if (OD.blocked(db, chatId)) {
+        setTimeout(() => OD.reconcile(sock, getDatabase(), personalityKey).catch(() => {}), 3000);
+        return;
+      }
       let allowed = GG.isAllowed(db, chatId, personalityKey);
       if (!allowed && author && Perms.isBotOwner(db, author)) {
         try { GG.trackJoin(db, chatId, personalityKey, author, sock); if (typeof saveDatabase === 'function') saveDatabase(); allowed = true; } catch (e) {}
@@ -2366,6 +2384,18 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       return;
     }
     if (action !== 'add' && action !== 'remove') return;
+    // Every socket may receive this event: persist once, then ask each online
+    // socket to reconcile. Do not depend on the active-bot dispatcher.
+    try {
+      const db = getDatabase(); const OD = require('../rpg/utils/OwnerDeparture');
+      if ((participants || []).some(p => OD.isPrimaryOwner(db, p))) {
+        if (action === 'remove') {
+          OD.mark(db, chatId, saveDatabase);
+          for (const [key, s] of Object.entries(getAllSockets())) OD.reconcile(s, db, key).catch(e => console.warn('[OwnerDeparture]', key, e.message));
+          return; // do not run the older staff-leave path that deletes tracking
+        } else OD.clear(db, chatId, saveDatabase);
+      }
+    } catch (e) { console.error('[OwnerDeparture] participant event failed:', e.message); }
     // Push #96h-z10: a bot that lands in a GC is promoted to admin SILENTLY by any sibling bot already admin there.
     if (action === 'add') {
       try {

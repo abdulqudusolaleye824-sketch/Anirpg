@@ -104,14 +104,17 @@ function singleSelect(title, sections) {
 
 // ── Stanza nodes (the part the old system was missing) ────────────────
 /** biz → interactive(native_flow v1) → native_flow(v9 mixed). */
-function _bizNode() {
-  return {
-    tag: 'biz', attrs: {},
+function _bizNode(full = false) {
+  const attrs = full ? { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(Math.floor(Date.now() / 1000)) } : {};
+  const node = {
+    tag: 'biz', attrs,
     content: [{
       tag: 'interactive', attrs: { type: 'native_flow', v: '1' },
       content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
     }],
   };
+  if (full) node.content.push({ tag: 'quality_control', attrs: { decision_id: require('crypto').randomBytes(20).toString('hex'), source_type: 'third_party' }, content: [{ tag: 'decision_source', attrs: { value: 'df' } }] });
+  return node;
 }
 
 /** Direct chats need this or interactive content will not render. */
@@ -147,10 +150,11 @@ function _chunk(buttons) {
   return out;
 }
 
-function _buildContent(bodyText, footerText, title, chunk, mentions, imageMessage) {
+function _buildContent(bodyText, footerText, title, chunk, mentions, imageMessage, nativeVersionOne = false) {
   const im = {
     nativeFlowMessage: {
       buttons: chunk.map((b) => ({ name: b.name || 'quick_reply', buttonParamsJson: b.buttonParamsJson })),
+      ...(nativeVersionOne ? { messageVersion: 1 } : {}),
     },
   };
   // A header is EITHER text or media — imageMessage wins and the caller
@@ -163,9 +167,11 @@ function _buildContent(bodyText, footerText, title, chunk, mentions, imageMessag
   return { interactiveMessage: im };
 }
 
-async function _relayChunk(sock, chatId, content, quoted, group, viewOnceInteractive = false) {
-  const nodes = [_bizNode()];
-  if (!group) nodes.push(_botNode());
+async function _relayChunk(sock, chatId, content, quoted, group, options = {}) {
+  const viewOnceInteractive = options.viewOnceInteractive === true;
+  const directInteractive = options.directInteractive === true;
+  const nodes = [_bizNode(options.fullBiz === true)];
+  if (!group && !options.omitBotNode) nodes.push(_botNode());
   const userJid = (sock.authState && sock.authState.creds && sock.authState.creds.me && sock.authState.creds.me.id) || (sock.user && sock.user.id);
   const genOpts = { logger: sock.logger, timestamp: new Date() };
   if (userJid) genOpts.userJid = userJid;
@@ -177,7 +183,7 @@ async function _relayChunk(sock, chatId, content, quoted, group, viewOnceInterac
     ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...content } } }
     : content;
   const waMsg = _genWA(chatId, outgoing, genOpts);
-  if (!(viewOnceInteractive && !group)) waMsg.message = _patchMd(waMsg.message);
+  if (!(viewOnceInteractive && !group) && !(directInteractive && !group)) waMsg.message = _patchMd(waMsg.message);
   // Push #78: relayMessage bypassed the sendMessage wrapper → no pacing, no
   // rate-overlimit backoff, no empty guard. Under spam that is exactly where
   // the blank bubbles came from (a rate-limited interactive relays as an
@@ -356,8 +362,8 @@ async function sendButtons(sock, chatId, opts, quoted) {
         const t0 = i === 0 ? title : null;
         const hm = i === 0 ? headerMedia : null;
         if (hm && t0) body = `*${t0}*\n\n${body}`;
-        const content = _buildContent(body, footer, hm ? null : t0, chunks[i], mentions, hm);
-        ids.push(await _relayChunk(sock, chatId, content, i === 0 ? quoted : null, group, o.viewOnceInteractive === true));
+        const content = _buildContent(body, footer, hm ? null : t0, chunks[i], mentions, hm, o.nativeVersionOne === true);
+        ids.push(await _relayChunk(sock, chatId, content, i === 0 ? quoted : null, group, o));
       }
       return { mode: headerMedia ? 'interactive-media' : 'interactive', chunks: chunks.length, ids };
     } catch (e) {

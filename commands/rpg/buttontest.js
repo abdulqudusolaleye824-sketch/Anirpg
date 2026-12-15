@@ -19,10 +19,25 @@ module.exports = {
       return sock.sendMessage(chatId, { text: '❌ Owner only.' }, { quoted: msg });
     }
 
+    if (String(args[0] || '').toLowerCase() === 'platforms') {
+      if (String(chatId).endsWith('@g.us')) return sock.sendMessage(chatId, { text: '🔒 Use /buttontest platforms in DM.' }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: '🧪 *DM button test*\nThree harmless variants follow. Note which button appears and whether tapping it gives a confirmation. The numbered text copies are fallbacks, not proof that a button rendered.' }, { quoted: msg });
+      const variants = [
+        ['A', { viewOnceInteractive: true }],
+        ['B', { directInteractive: true, nativeVersionOne: true, fullBiz: true }],
+        ['C', { directInteractive: true, nativeVersionOne: true, fullBiz: true, omitBotNode: true }],
+      ];
+      for (const [id, opts] of variants) {
+        try { await Buttons.sendButtons(sock, chatId, { text: `🧪 *Button test ${id}* — tap the test button if shown.`, buttons: Buttons.quickReplies([['Test ' + id, `/buttontest tap ${id}`]]), ...opts }, msg); }
+        catch (e) { await sock.sendMessage(chatId, { text: `⚠️ Test ${id} could not be sent: ${String(e?.message || e).slice(0, 100)}` }, { quoted: msg }); }
+      }
+      return;
+    }
+
     // Tap-back landing: the ✅ button below sends exactly this.
     if ((args[0] || '').toLowerCase() === 'tap') {
       return sock.sendMessage(chatId, {
-        text: '✅ *BUTTONS WORK* — tap received and routed correctly.',
+        text: `✅ *TEST ACTION RECEIVED*${['A','B','C'].includes(String(args[1] || '').toUpperCase()) ? ' — test ' + String(args[1]).toUpperCase() : ''}. Tell us whether you tapped a native button or used the numbered/text fallback. No reports were changed.`,
       }, { quoted: msg });
     }
 

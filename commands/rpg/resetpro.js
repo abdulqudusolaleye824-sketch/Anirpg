@@ -15,6 +15,7 @@ function resetPro(p) {
   if (p.customEmoji) { p.lastCustomEmoji = p.customEmoji; delete p.customEmoji; }
   if (p.autoMend) p.autoMend = false;
   p.proResetAt = Date.now();
+  delete p.proPurchaseHistory; delete p.proHistoryTruncated;
   return had;
 }
 

@@ -141,7 +141,7 @@ module.exports = {
       const pack = STONE_PACKS.find(pk => pk.pc === want);
       if (!pack) return sock.sendMessage(chatId, { text: `❌ Pick a pack: ${STONE_PACKS.map(pk => pk.pc.toLocaleString()).join(' / ')} PC\nExample: /prostore stones 2000` }, { quoted: msg });
       if ((player.procoin || 0) < pack.pc) return sock.sendMessage(chatId, { text: `❌ Insufficient PC!\nNeed: *${pack.pc.toLocaleString()} PC*\nHave: *${(player.procoin || 0).toLocaleString()} PC*` }, { quoted: msg });
-      player.procoin -= pack.pc;
+      require('../../rpg/utils/ProcoinWallet').spend(player, pack.pc);
       player.manaCrystals = (player.manaCrystals || 0) + pack.stones;
       try { const TL = require('../../rpg/utils/TransactionLog'); TL.logTransaction(player, { type: 'prostore_buy', amount: pack.pc, currency: 'PC', note: `${pack.stones.toLocaleString()} Mana Stones` }); TL.logTransaction(player, { type: 'prostore_bonus', amount: pack.stones, currency: '💎', note: `PC exchange` }); } catch (e) {}
       saveDatabase();
@@ -168,10 +168,11 @@ module.exports = {
           if (bp.premium) {
             return sock.sendMessage(chatId, { text: `✅ You already own *Battle Pass Premium* for ${BP.seasonInfo().name}!` }, { quoted: msg });
           }
-          player.procoin -= prod.cost;
+          const sources = require('../../rpg/utils/ProcoinWallet').spend(player, prod.cost);
           try { require('../../rpg/utils/TransactionLog').logTransaction(player, { type: 'prostore_buy', amount: prod.cost, currency: 'PC', note: `Battle Pass Premium` }); } catch (e) {};
           bp.premium = true;
           bp.premiumSince = Date.now();
+          bp.premiumPurchase = { at: bp.premiumSince, method: '/prostore buy battlepass', cost: prod.cost, sources };
           saveDatabase();
           const text = UI.card(player, {
             icon: '🎖️', title: 'BATTLE PASS PREMIUM ACTIVATED!',
@@ -197,7 +198,7 @@ module.exports = {
             text: `❌ Insufficient PC!\nNeed: *${card.cost.toLocaleString()} PC*\nHave: *${(player.procoin || 0).toLocaleString()} PC*`
           }, { quoted: msg });
         }
-        player.procoin -= card.cost;
+        require('../../rpg/utils/ProcoinWallet').spend(player, card.cost);
         if (!player.cards) player.cards = {};
         player.cards[card.cardKey] = (player.cards[card.cardKey] || 0) + 1;
         try { require('../../rpg/utils/TransactionLog').logTransaction(player, { type: 'prostore_buy', amount: card.cost, currency: 'PC', note: card.name }); } catch (e) {}
@@ -226,7 +227,8 @@ module.exports = {
         }, { quoted: msg });
       }
 
-      player.procoin -= tier.cost;
+      const proWasActive = !!((player.isPro || player.proStatus) && player.proExpiresAt > Date.now());
+      const proSources = require('../../rpg/utils/ProcoinWallet').spend(player, tier.cost);
       player.gold = (player.gold || 0) + tier.nexus;
       player.manaCrystals = (player.manaCrystals || 0) + tier.crystals;
       player.upgradePoints = (player.upgradePoints || 0) + (tier.upgradePoints || 0); // Push #72
@@ -239,6 +241,7 @@ module.exports = {
       const durationMs = tier.days * 86400 * 1000;
       player.proExpiresAt = (player.proExpiresAt && player.proExpiresAt > Date.now() ? player.proExpiresAt : Date.now()) + durationMs;
       player.proTier = option;
+      require('../../rpg/utils/ProcoinWallet').recordPro(player, { kind: 'pc_purchase', at: Date.now(), tier: option, cost: tier.cost, sources: proSources, expiresAt: player.proExpiresAt }, proWasActive);
       player.proRobShieldUntil = Date.now() + 24 * 3600e3; // Push #102h: 24h rob immunity after activating a Pro pass
       if (!player.proActivatedAt || !(player.proExpiresAt && player.proExpiresAt - durationMs > Date.now())) {
         player.proActivatedAt = Date.now(); // fresh sub (extensions keep the original date)
@@ -283,6 +286,7 @@ module.exports = {
         return sock.sendMessage(chatId, { text: `❌ You own no *Weekly Pro Card*!\n\n👑 Win one as the monthly top recruiter (/code)\nor buy Pro instantly: /prostore buy weekly` }, { quoted: msg });
       }
       const tier = PRO_TIERS.weekly;
+      const proWasActive = !!((player.isPro || player.proStatus) && player.proExpiresAt > Date.now());
       player.cards.pro_weekly -= 1;
       player.gold = (player.gold || 0) + tier.nexus;
       player.manaCrystals = (player.manaCrystals || 0) + tier.crystals;
@@ -295,6 +299,7 @@ module.exports = {
       const durationMs = tier.days * 86400 * 1000;
       player.proExpiresAt = (player.proExpiresAt && player.proExpiresAt > Date.now() ? player.proExpiresAt : Date.now()) + durationMs;
       player.proTier = 'weekly';
+      require('../../rpg/utils/ProcoinWallet').recordPro(player, { kind: 'weekly_card', at: Date.now(), tier: 'weekly', expiresAt: player.proExpiresAt }, proWasActive);
       player.proRobShieldUntil = Date.now() + 24 * 3600e3; // Push #102h
       if (!player.proActivatedAt || !(player.proExpiresAt && player.proExpiresAt - durationMs > Date.now())) {
         player.proActivatedAt = Date.now();
