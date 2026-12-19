@@ -1,3 +1,8 @@
+## 1.0.256 — conversational tone and boundaries
+- Reduce repeated catchphrases and owner titles; encourage natural contextual humor.
+- Permit non-graphic discussion while instructing the chatbot to avoid explicit content, protect privacy and treat unknown ages cautiously. Model and keyword controls are best-effort, not age verification or comprehensive moderation.
+- Preserve chatbot group opt-in and DM routing.
+
 ## 1.0.255 — conversational chatbot reliability
 - Reduce repeated prompt size with bounded recent history and relevant game sections, keeping personality and safeguards; this reduces but cannot eliminate provider rate limits.
 - Report provider outages honestly and correct the OpenAI endpoint. Existing group opt-in and DM behavior are unchanged.
