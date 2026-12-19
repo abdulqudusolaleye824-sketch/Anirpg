@@ -3,7 +3,8 @@
 'use strict';
 const { OWNER_JID, COOWNER_JID, COOWNER_PHONE } = require('../../utils/constants');
 const inFlight = new Set(), scans = new Set(), epochs = new Map(), pendingLeaves = new Map();
-const OWNER_GUARD_PAUSED = true; // emergency pause; no automatic departures or exit notices
+const RETRY_LEAVE_MS = 60 * 60 * 1000;
+const CONFIRM_GAP_MS = 15 * 1000;
 const epoch = gid => epochs.get(gid) || 0;
 function bump(gid) { epochs.set(gid,epoch(gid)+1); }
 let flushing = false;
@@ -61,10 +62,22 @@ function ownerDm(db) {
   const pn=[...ids.pn][0];
   return pn ? `${pn}@s.whatsapp.net` : OWNER_JID;
 }
-function queueExit(db,gid,key,name,save) {
+function seats(db) { if (!db.ownerGuardSeats || typeof db.ownerGuardSeats !== 'object') db.ownerGuardSeats={}; return db.ownerGuardSeats; }
+function seatKey(key,gid) { return `${String(key)}|${gid}`; }
+function persist(save) { if(typeof save==='function') save(); }
+function noteBotAdded(db,key,gid,save) {
+  // Only a real add event for this bot re-arms a confirmed seat. A stale
+  // participating snapshot must not repeatedly re-arm completed exits.
+  const id=seatKey(key,gid), seat=seats(db)[id];
+  if (!seat || seat.state!=='confirmed') return false;
+  delete seats(db)[id];persist(save);return true;
+}
+function queueExit(db,seat,save) {
   if (!Array.isArray(db.ownerExitNotices)) db.ownerExitNotices=[];
-  db.ownerExitNotices.push({ gid, bot:String(key||'bot'), name:String(name||gid).slice(0,100), at:Date.now() });
-  if (typeof save==='function') save();
+  if (seat.noticeQueued) return;
+  seat.noticeQueued=true;
+  db.ownerExitNotices.push({ gid:seat.gid, bot:seat.bot, name:seat.name, at:Date.now(), noticeId:seat.id, delivery:'ready' });
+  persist(save);
 }
 async function timed(fn,ms=20000) {
   let timer;
@@ -92,77 +105,100 @@ async function verifyFromSockets(db,gid,sockets) {
   const results=await Promise.all(list.map(async sock=>(await membership(sock,db,gid)).state));
   return results.includes('present')?'present':results.includes('absent')?'absent':'unknown';
 }
+// A successful send can time out locally after WhatsApp has accepted it.
+// Do not resend ambiguous deliveries; hold for a late acknowledgement or
+// operator review, rather than flooding the owner.
 async function flushNotices(sock,db,save) {
-  if (flushing || !sock?.user?.id || !Array.isArray(db.ownerExitNotices) || !db.ownerExitNotices.length) return { skipped:true };
-  flushing=true;
+  if (flushing || !sock?.user?.id || !Array.isArray(db.ownerExitNotices)) return {skipped:true};
+  // Legacy notices predate idempotent tracking: retain them for review, not replay.
+  const item=db.ownerExitNotices.find(x=>x && x.noticeId && x.delivery==='ready');
+  if (!item) return {skipped:true};
+  flushing=true; item.delivery='sending'; item.attemptedAt=Date.now(); persist(save);
+  const text=`🛡️ *BOT LEFT A GROUP*\nThe primary bot owner was not present. No message was posted in the group.\n\n• ${item.name || item.gid} (${item.gid}) — ${item.bot}`;
   try {
-    const pending=db.ownerExitNotices.slice(0,30);
-    const text=['🛡️ *BOTS LEFT GROUPS*','The primary bot owner was not present. No message was posted in the groups.','',...pending.map(e=>`• ${e.name} (${e.gid}) — ${e.bot}`),...(db.ownerExitNotices.length>pending.length?[`…and ${db.ownerExitNotices.length-pending.length} more queued.`]:[])].join('\n');
-    const result=await timed(()=>sock.sendMessage(ownerDm(db),{text}));
-    // A null/dropped response is not success. Retain the queue for retry.
-    if (!result || result.dropped || !result.key?.id) return { error:'owner DM not acknowledged' };
-    db.ownerExitNotices.splice(0,pending.length);
-    if (typeof save==='function') save();
-    return { sent:pending.length };
-  } catch(e) { return { error:String(e?.message||e) }; }
-  finally { flushing=false; }
+    const operation=Promise.resolve().then(()=>sock.sendMessage(ownerDm(db),{text})).then(result=>{
+      if (!result || result.dropped || result.rateDropped || !result.key?.id) {
+        item.delivery='ready'; item.lastError='send was not acknowledged'; persist(save); return false;
+      }
+      const index=db.ownerExitNotices.indexOf(item);if(index!==-1) db.ownerExitNotices.splice(index,1);
+      persist(save);return true;
+    }, e=>{item.delivery='uncertain';item.lastError=String(e?.message||e);persist(save);return false;});
+    const sent=await timed(()=>operation);
+    return sent?{sent:1}:{error:'owner DM not acknowledged'};
+  } catch(e) {
+    // Leave as sending: the original operation may still complete, and a
+    // second send on a different socket would duplicate it.
+    return {error:String(e?.message||e)};
+  } finally { flushing=false; }
 }
-// A timed-out WhatsApp request may still succeed later. Keep the underlying
-// operation alive and record/notify that eventual acknowledgement instead of
-// silently forgetting a bot that left after the timeout. Do not issue another
-// leave on this same socket while its prior request is still unresolved.
+// Check the raw participating response: Baileys can turn a missing groups
+// node into {}, which must never be treated as proof of a successful exit.
+async function participating(sock) {
+  if (typeof sock.query!=='function') return null;
+  try {
+    const result=await timed(()=>sock.query({tag:'iq',attrs:{to:'@g.us',xmlns:'w:g2',type:'get'},content:[{tag:'participating',attrs:{},content:[{tag:'participants',attrs:{}},{tag:'description',attrs:{}}]}]}));
+    const node=Array.isArray(result?.content) && result.content.find(x=>x?.tag==='groups');
+    if (!node || !Array.isArray(node.content) || !node.content.length) return null;
+    const ids=[];for(const group of node.content){if(group?.tag!=='group')continue;const v=String(group.attrs?.id||'');if(!v)return null;const id=v.includes('@')?v:v+'@g.us';if(!/^\d+(?:-\d+)?@g\.us$/.test(id))return null;ids.push(id);}
+    return ids.length?new Set(ids):null;
+  } catch(e) { return null; }
+}
 async function leaveWithNotification(sock,db,key,gid,name,save,waitMs=20000) {
-  const id=String(key)+'|'+gid, existing=pendingLeaves.get(id);
-  if (existing?.sock===sock) return {pending:true};
+  const id=seatKey(key,gid), cycle=db.ownerDepartureGroups?.[gid]?.leftAt;
+  if (!cycle) return {error:'group is not guarded'};
+  const all=seats(db);let seat=all[id];
+  if (!seat || seat.cycle!==cycle) seat=all[id]={id:`${key}|${gid}|${cycle}`,bot:key,gid,cycle,name:String(name||gid).slice(0,100),requestedAt:0,state:'new',noticeQueued:false};
+  if(seat.state==='confirmed') return {skipped:true};
+  if(pendingLeaves.has(id)) return {pending:true};
+  if(seat.requestedAt && Date.now()-seat.requestedAt<RETRY_LEAVE_MS) return {pending:true};
+  seat.requestedAt=Date.now();seat.state='requested';seat.acknowledged=false;seat.missingAt=0;persist(save);
   const entry={sock};
-  const operation=Promise.resolve().then(()=>sock.groupLeave(gid)).then(()=>{
-    queueExit(db,gid,key,name,save);
-    flushNotices(sock,db,save).catch(()=>{});
-    return true;
-  }).finally(()=>{if (pendingLeaves.get(id)===entry) pendingLeaves.delete(id);});
+  const operation=Promise.resolve().then(()=>sock.groupLeave(gid)).then(()=>{seat.state='awaiting-confirmation';seat.acknowledged=true;persist(save);return true;},e=>{seat.state='uncertain';seat.lastError=String(e?.message||e);persist(save);return false;}).finally(()=>{if(pendingLeaves.get(id)===entry)pendingLeaves.delete(id)});
   entry.operation=operation;pendingLeaves.set(id,entry);
-  try { await timed(()=>operation,waitMs); return {left:true}; }
-  catch(e) { return {error:String(e?.message||e)}; }
+  try { const ok=await timed(()=>operation,waitMs);return ok?{requested:true}:{error:'leave request failed or uncertain'}; }
+  catch(e) {seat.state='uncertain';persist(save);return {error:String(e?.message||e)};}
 }
 async function reconcile(sock, db, key, save) {
-  // Incident containment: pause automatic leave/notice retries until the
-  // repeated-notice fault is resolved. Keep markers and queued notices intact.
-  if (OWNER_GUARD_PAUSED) return { paused: true, left: [], failed: [] };
-  if (!sock?.user?.id || typeof sock.groupFetchAllParticipating !== 'function' || typeof sock.groupLeave !== 'function') return { error:'bot unavailable' };
-  if (inFlight.has(key)) return { skipped:true };
-  inFlight.add(key); const left=[],failed=[];
+  if (!sock?.user?.id || typeof sock.groupFetchAllParticipating!=='function' || typeof sock.groupLeave!=='function') return {error:'bot unavailable'};
+  if (inFlight.has(key)) return {skipped:true};
+  inFlight.add(key);const left=[],failed=[];
   try {
-    const groups=await timed(()=>sock.groupFetchAllParticipating());
-    if (!groups || typeof groups!=='object' || Array.isArray(groups)) return { error:'invalid group list' };
-    for (const [gid,info] of Object.entries(groups)) {
-      if (!blocked(db,gid)) continue;
-      const generation=epoch(gid);
-      const check=await membership(sock,db,gid); const m=check.meta || {}; const state=check.state;
-      if (generation!==epoch(gid)) continue;
-      if (state==='present') { clear(db,gid,save);continue; }
-      if (state!=='absent') { failed.push({groupId:gid,error:'owner membership unknown'});continue; }
-      if (!blocked(db,gid) || generation!==epoch(gid)) continue;
-      const outcome=await leaveWithNotification(sock,db,key,gid,m.subject||info?.subject,save);
-      if (outcome.left) left.push(gid); else failed.push({groupId:gid,error:outcome.error || 'leave request still pending'});
+    // No groupFetchAllParticipating here: its groups.update side effect can
+    // trigger other join logic. Use a validated raw response instead.
+    const groups=await participating(sock);
+    if (!groups) { await flushNotices(sock,db,save); return {error:'group membership list unknown'}; }
+    for (const seat of Object.values(seats(db))) {
+      if (seat.bot!==key || seat.state==='confirmed' || !seat.requestedAt || seat.acknowledged!==true) continue;
+      if (groups.has(seat.gid)) { if(seat.missingAt){seat.missingAt=0;persist(save)};continue; }
+      if (!seat.missingAt) {seat.missingAt=Date.now();persist(save);continue;}
+      if (Date.now()-seat.missingAt<CONFIRM_GAP_MS) continue;
+      seat.state='confirmed';seat.confirmedAt=Date.now();queueExit(db,seat,save);left.push(seat.gid);
     }
-    await flushNotices(sock,db,save);
-    return {left,failed};
-  } catch(e) { return {error:String(e?.message||e)}; }
-  finally { inFlight.delete(key); }
+    for (const gid of groups) {
+      if(!blocked(db,gid))continue;
+      const generation=epoch(gid),check=await membership(sock,db,gid),state=check.state;
+      if(generation!==epoch(gid))continue;
+      if(state==='present'){clear(db,gid,save);continue;}
+      if(state!=='absent'){failed.push({groupId:gid,error:'owner membership unknown'});continue;}
+      if(!blocked(db,gid)||generation!==epoch(gid))continue;
+      const outcome=await leaveWithNotification(sock,db,key,gid,check.meta?.subject,save);
+      if(outcome.error) failed.push({groupId:gid,error:outcome.error});
+    }
+    await flushNotices(sock,db,save);return {left,failed};
+  } catch(e) {return {error:String(e?.message||e)};}
+  finally {inFlight.delete(key);}
 }
 // A fresh membership scan on connect and once per hour thereafter. Each
 // connected bot checks every group it is actually in, including main groups
 // and community groups. Reconfirmation before leaving is done by reconcile.
 async function scan(sock,db,key,save) {
-  // Paused together with reconcile: no membership sweep or automatic leave.
-  if (OWNER_GUARD_PAUSED) return { paused: true, checked: 0, unknown: 0, absent: 0 };
   if (!sock?.user?.id || typeof sock.groupFetchAllParticipating!=='function' || typeof sock.groupMetadata!=='function') return {error:'bot unavailable'};
   if (scans.has(key)) return {skipped:true};
   scans.add(key); let checked=0,unknown=0,absent=0;
   try {
-    const groups=await timed(()=>sock.groupFetchAllParticipating());
-    if (!groups || typeof groups!=='object' || Array.isArray(groups)) return {error:'invalid group list'};
-    for (const [gid,info] of Object.entries(groups)) {
+    const groups=await participating(sock);
+    if (!groups) return {error:'group membership list unknown'};
+    for (const gid of groups) {
       if (!gid.endsWith('@g.us')) continue;
       const generation=epoch(gid);
       // The participating-list snapshot can predate an owner event; use it
@@ -179,4 +215,4 @@ async function scan(sock,db,key,save) {
   } catch(e) { return {error:String(e?.message||e)}; }
   finally { scans.delete(key); }
 }
-module.exports={isPrimaryOwner,presence,ownerDm,blocked,mark,clear,reconcile,scan,flushNotices,verifyFromSockets,membership,leaveWithNotification};
+module.exports={isPrimaryOwner,presence,ownerDm,blocked,mark,clear,reconcile,scan,flushNotices,verifyFromSockets,membership,leaveWithNotification,participating,noteBotAdded};

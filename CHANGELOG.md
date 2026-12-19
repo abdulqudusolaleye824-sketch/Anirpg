@@ -1,3 +1,8 @@
+## 1.0.254 — owner-departure notice safeguards
+- Resume owner-absence scans, retaining unknown-identity/roster safeguards; persist each bot/group departure attempt and limit retries to prevent repeated leave loops.
+- Confirm a successful request against two separated group-membership observations before queuing one private exit notice. Ambiguous notifications remain held for review instead of being repeatedly sent; a successful send does not guarantee display on the recipient device.
+- Preserve old/ambiguous notice entries, and re-arm a confirmed departure on an explicit subsequent bot-add event.
+
 ## 1.0.253 — emergency pause of owner departure automation
 - Temporarily pause hourly owner scans and automatic departure/notification retries while duplicate exit notices are investigated. Stored group markers and queued notices are retained; the automatic owner-absence leave rule is not enforced during this pause.
 

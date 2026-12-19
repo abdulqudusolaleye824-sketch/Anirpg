@@ -2436,7 +2436,7 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
         const me = String(sock?.user?.id || '').split(':')[0].split('@')[0];
         const meLid = String(sock?.user?.lid || '').split(':')[0].split('@')[0];
         const addedMe = (participants || []).some((p) => { const b = _bareOf(p); return b && (b === me || (meLid && b === meLid)); });
-        if (addedMe) { await _onAddedHere(chatId, author); return; }
+        if (addedMe) { try { require('../rpg/utils/OwnerDeparture').noteBotAdded(getDatabase(), personalityKey, chatId, saveDatabase); } catch(e) {} await _onAddedHere(chatId, author); return; }
       } catch (e) {}
     }
     // Push #96h-v: a mod/owner LEAVING a non-main GC → every bot leaves too,
