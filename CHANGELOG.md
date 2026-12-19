@@ -1,3 +1,8 @@
+## 1.0.255 — conversational chatbot reliability
+- Reduce repeated prompt size with bounded recent history and relevant game sections, keeping personality and safeguards; this reduces but cannot eliminate provider rate limits.
+- Report provider outages honestly and correct the OpenAI endpoint. Existing group opt-in and DM behavior are unchanged.
+- No live weather capability is added; current conditions cannot be verified by the chatbot itself.
+
 ## 1.0.254 — owner-departure notice safeguards
 - Resume owner-absence scans, retaining unknown-identity/roster safeguards; persist each bot/group departure attempt and limit retries to prevent repeated leave loops.
 - Confirm a successful request against two separated group-membership observations before queuing one private exit notice. Ambiguous notifications remain held for review instead of being repeatedly sent; a successful send does not guarantee display on the recipient device.
