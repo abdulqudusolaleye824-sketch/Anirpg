@@ -1,3 +1,7 @@
+## 1.0.257 — explicitly addressed chatbot replies
+- In groups, conversational replies require a bot mention or its complete display name on each message; quotes and prior replies no longer open a follow-up window.
+- Keep existing group opt-in, direct-message behavior, commands and game interactions. Conversation history remains available for addressed follow-ups.
+
 ## 1.0.256 — conversational tone and boundaries
 - Reduce repeated catchphrases and owner titles; encourage natural contextual humor.
 - Permit non-graphic discussion while instructing the chatbot to avoid explicit content, protect privacy and treat unknown ages cautiously. Model and keyword controls are best-effort, not age verification or comprehensive moderation.

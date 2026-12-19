@@ -1147,32 +1147,26 @@ function getHostKey() {
 function shouldHandleDMCommand() {
   return true;
 }
-// Group chat still needs explicit address (mention/quote/name); a DM is
-// inherently addressed to the receiving bot.
-function isChatAddressed({ isGroup, isMentioned, isQuoted, nameInText }) {
+// Conversational chatter in a group requires a fresh explicit address on
+// each message. A quote alone, or a prior bot reply, does not start a window.
+// DM auto-chat remains independently disabled by isChatbotMuted below.
+function isChatAddressed({ isGroup, isMentioned, nameInText }) {
   if (!isGroup) return true;
-  return !!(isMentioned || isQuoted || nameInText);
+  return !!(isMentioned || nameInText);
 }
 
-// ── Batch-46: conversation window + /chatbot mute ────────────────────
-// Bots used to reply ONLY when tagged every message, so follow-ups
-// ("why?", "yes") met silence — conversations couldn't flow. Now, after
-// the bot replies to someone, their follow-ups within 3 minutes are
-// answered without tagging. Each bot reply extends the window.
-const CHAT_WINDOW_MS = 30 * 60 * 1000;
-const _chatWindows = new Map(); // chatId -> Map(sender -> lastBotReplyTs)
-function _inChatWindow(chatId, sender) {
+// Match the entire configured display name, not a substring: "Rem" must not
+// trigger on "remember" or "supreme". Supports Unicode names and punctuation.
+function chatNameWasCalled(messageText, displayName) {
   try {
-    const ts = _chatWindows.get(chatId)?.get(sender) || 0;
-    return Date.now() - ts < CHAT_WINDOW_MS;
+    const name = String(displayName || '').trim().normalize('NFC');
+    if (!name) return false;
+    const text = String(messageText || '').normalize('NFC');
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^\\p{L}\\p{N}\\p{M}_])${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, 'iu').test(text);
   } catch (_) { return false; }
 }
-function _touchChatWindow(chatId, sender) {
-  try {
-    if (!_chatWindows.get(chatId)) _chatWindows.set(chatId, new Map());
-    _chatWindows.get(chatId).set(sender, Date.now());
-  } catch (_) {}
-}
+
 // /chatbot off mutes chatter in a group (slash commands still work).
 function isChatbotMuted(db, chatId) {
   // AI conversation is group-only; direct messages are never auto-answered.
@@ -3205,17 +3199,14 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
       msg.message?.documentMessage?.contextInfo ||
       msg.message?.stickerMessage?.contextInfo;
     const mentionedJids = contextInfo?.mentionedJid || [];
-    const quotedParticipant = contextInfo?.participant;
     const botLid = sock.user?.lid || '';
     const isMentioned = isBotMentioned(mentionedJids, botJid, botLid);
-    const isQuoted    = isBotQuoted(quotedParticipant, botJid, botLid);
-    const nameInText  = messageText.toLowerCase().includes(botDisplayName.toLowerCase());
+    const nameInText  = chatNameWasCalled(messageText, botDisplayName);
 
     // Batch-46: /chatbot off mutes chatter here (commands already returned above).
     try { if (typeof getDatabase === 'function' && isChatbotMuted(getDatabase(), chatId)) return; } catch (e) {}
 
-    const inWindow = _inChatWindow(chatId, sender);
-    if (!isChatAddressed({ isGroup, isMentioned, isQuoted, nameInText }) && !inWindow) return;
+    if (!isChatAddressed({ isGroup, isMentioned, nameInText })) return;
 
     try { await sock.sendPresenceUpdate('composing', chatId); } catch(e) {}
 
@@ -3234,7 +3225,6 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
         await sendAttachment(sock, chatId, attachment);
       }
 
-      if ((text && String(text).trim()) || attachment) _touchChatWindow(chatId, sender); // Push #28
 
     } catch (err) {
       console.error(`❌ [${displayName}] AI error:`, err.message);
@@ -3538,8 +3528,7 @@ module.exports = {
   healBadMac,
   isChatAddressed,
   isChatbotMuted,
-  _inChatWindow,
-  _touchChatWindow,
+  chatNameWasCalled,
   isBotMentioned,
   isBotQuoted,
   sameBareUser,
