@@ -1,0 +1,20 @@
+'use strict';
+const assert = require('assert');
+const {GateManager} = require('./rpg/dungeons/GateManager');
+const S = require('./handlers/gateSpawner');
+const G = require('./commands/rpg/gates').gate;
+const B = require('./utils/buttons');
+const owner='111222333@s.whatsapp.net',buyer='444555666@s.whatsapp.net',group='12345@g.us';
+const db={botOwners:[owner],users:{[buyer]:{name:'Hunter',guild:'Test',gold:10000000,manaCrystals:10000000}},guilds:{Test:{name:'Test',leader:buyer,treasury:10000000,manaTreasury:10000000,members:[buyer]}},serfs:{assignments:{[buyer]:{botKey:'test',botJid:'123@s.whatsapp.net'}}},activeGates:{},gateSpawns:{},gateSpawnMeta:{}};
+const get=()=>db, save=()=>{};const sent=[];const sock={user:{id:'100@s.whatsapp.net'},sendMessage:async(to,body)=>{sent.push({to,body});return {key:{id:'abc'}}},groupMetadata:async()=>({members:[]})};
+const oldButtons=B.sendButtons, oldCapture=S.captureParticipants;B.sendButtons=async(sock,chatId,o)=>{sent.push({to:chatId,body:o});};S.captureParticipants=async()=>[];
+(async()=>{
+ db.gateManualSpawns={[group]:{rank:'S',dueAt:Date.now()}};
+ await S.executeManual(sock,group,get,save);
+ const gate=GateManager.getActiveGatesForChat(group)[0];assert(gate&&gate.rank==='S');assert(sent.some(m=>m.body.text?.includes(gate.id)));assert(sent.some(m=>JSON.stringify(m.body.buttons).includes(gate.id)));
+ const beforeNexus=db.guilds.Test.treasury,beforeMana=db.guilds.Test.manaTreasury;
+ await G.execute(sock,{key:{remoteJid:group},message:{}},['buy',gate.id],get,save,buyer);
+ assert.equal(db.guilds.Test.treasury,beforeNexus-gate.purchasePrice);assert.equal(db.guilds.Test.manaTreasury,beforeMana-gate.manaPrice);
+ assert(gate.purchased&&gate.owned);assert(Object.values(db.gateKeys).some(k=>k.gateId===gate.id&&k.ownedBy===buyer));assert(sent.some(m=>m.body.text?.includes('GATE PURCHASED')));
+ console.log('PASS normal gate announcement and real /gate buy path, guild treasury debit, gate key issued');
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{B.sendButtons=oldButtons;S.captureParticipants=oldCapture;});

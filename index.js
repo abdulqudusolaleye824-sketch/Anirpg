@@ -1591,6 +1591,7 @@ function startBotScheduler(personalityKey) {
     // Idempotent (one timer per chat). Uses the bot's own socket.
     try {
       const GateSpawner = require('./handlers/gateSpawner');
+      GateSpawner.restoreManual(sock, getDatabase, saveDatabase);
       const spawns = (database.gateSpawns || {});
       for (const [chatId, enabled] of Object.entries(spawns)) {
         if (enabled && chatId.endsWith('@g.us')) {

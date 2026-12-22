@@ -1,3 +1,8 @@
+## 1.0.258 — owner gate spawn and global timer
+- Add owner-only `/spawngate --rank S` (or `/spawngate --S`): summon that rank in the current group after 10 seconds, using the normal gate announcement and purchase rules. A successfully announced gate replaces only unbought gates; purchased gates and raids are unaffected.
+- Add owner-only `/gatetimer --2` to set automatic spawns globally in hours, bypassing daily caps while preserving the unbought-gate lock. `/gatetimer --default` restores the existing schedule and caps.
+- Persist and resume owner spawn requests, retry failed announcements, and keep one scheduled timer per group.
+
 ## 1.0.257 — explicitly addressed chatbot replies
 - In groups, conversational replies require a bot mention or its complete display name on each message; quotes and prior replies no longer open a follow-up window.
 - Keep existing group opt-in, direct-message behavior, commands and game interactions. Conversation history remains available for addressed follow-ups.

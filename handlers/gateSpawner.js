@@ -140,6 +140,9 @@ function isProGCNow(db, chatId) { try { return require('../rpg/utils/ProGC').isP
 
 class GateSpawner {
   static activeTimers = {};
+  static activeContexts = {};
+  static manualTimers = {};
+  static manualInFlight = new Set();
   // batch-23 (legacy): gates every 30–45 min — superseded by Push #68 windows.
   static SPAWN_MIN_INTERVAL = 30;
   static SPAWN_MAX_INTERVAL = 45;
@@ -155,6 +158,7 @@ class GateSpawner {
   static initialize(sock, chatId, getDatabase, saveDatabase) {
     if (!sock) return;
     if (this.activeTimers[chatId]) return;
+    this.activeContexts[chatId] = { sock, getDatabase, saveDatabase };
     // Batch-50: restart wiped the static maps — heal them first.
     try { GateManager.rehydrateFromDb(getDatabase()); } catch (e) {}
     // Batch-50: resume a persisted countdown instead of rolling fresh.
@@ -190,10 +194,25 @@ class GateSpawner {
   }
 
   static scheduleNextGate(sock, chatId, getDatabase, saveDatabase, _now = Date.now()) {
+    // A timer change may race an in-flight announcement. Keep one timer per chat.
+    if (this.activeTimers[chatId]) clearTimeout(this.activeTimers[chatId]);
+    delete this.activeTimers[chatId];
     const now = _now;
     const db = getDatabase();
     if (!db.gateSpawnMeta) db.gateSpawnMeta = {};
     const meta = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+
+    // Owner-set global cadence: fixed intervals, persisted across restart.
+    // The unbought-gate lock still applies; daily caps are bypassed only while set.
+    const hours = Number(db.system?.gateSpawnIntervalHours);
+    if (Number.isFinite(hours) && hours >= 0.1 && hours <= 168) {
+      const targetAt = now + hours * 60 * 60 * 1000;
+      meta.nextSpawnAt = targetAt;
+      meta.spawnWindow = null;
+      this.activeTimers[chatId] = setTimeout(() => this.spawnGate(sock, chatId, getDatabase, saveDatabase), Math.max(1000, targetAt - Date.now()));
+      if (saveDatabase) saveDatabase();
+      return;
+    }
 
     // Resume a valid persisted countdown (Batch-50): still in the future and
     // inside the CURRENT 2h window.
@@ -315,7 +334,9 @@ class GateSpawner {
       const metaTop = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
       if (metaTop.spawnDay !== dayTop) { metaTop.spawnDay = dayTop; metaTop.spawnDayCount = 0; }
       const dailyCap = isProGCNow(db, chatId) ? PRO_DAILY_GATE_CAP : DAILY_GATE_CAP;
-      if ((metaTop.spawnDayCount || 0) >= dailyCap) {
+      const customHours = Number(db.system?.gateSpawnIntervalHours);
+      const customCadence = Number.isFinite(customHours) && customHours >= 0.1 && customHours <= 168;
+      if (!customCadence && (metaTop.spawnDayCount || 0) >= dailyCap) {
         // Quota spent — wake after midnight WAT (+5min grace) instead of every 2h window.
         const nowW = Date.now();
         const d = new Date(nowW + WAT_OFFSET_MS);
@@ -330,7 +351,9 @@ class GateSpawner {
 
     if (this.checkUnboughtLock(chatId, db)) {
       this.activeTimers[chatId] = setTimeout(() => {
-        this.scheduleNextGate(sock, chatId, getDatabase, saveDatabase);
+        const h = Number(getDatabase().system?.gateSpawnIntervalHours);
+        if (Number.isFinite(h) && h >= 0.1 && h <= 168) this.spawnGate(sock, chatId, getDatabase, saveDatabase);
+        else this.scheduleNextGate(sock, chatId, getDatabase, saveDatabase);
       }, Math.max(Math.min(5 * 60 * 1000, GATE_LOCK_MS), 10 * 1000));
       return;
     }
@@ -390,6 +413,14 @@ class GateSpawner {
     try { meta.lastSpawnWindow = this.watWindowIndex(gate.spawnTime); meta.nextSpawnAt = null; } catch (e) {}
     if (!meta.penaltyParticipants) meta.penaltyParticipants = await this.captureParticipants(sock, chatId, db);
 
+    await this.announceGate(sock, chatId, gate);
+
+    if (this.activeTimers[chatId]) {
+      this.scheduleNextGate(sock, chatId, getDatabase, saveDatabase);
+    }
+  }
+
+  static async announceGate(sock, chatId, gate) {
     try {
       const imagePath = gateImage(gate.rank);
       const caption = gateCaption(gate);
@@ -410,13 +441,114 @@ class GateSpawner {
         }
       }
       console.log(`[GATE] Spawned ${gate.rank}-rank gate ${gate.id} in ${chatId} with image`);
+      return true;
     } catch (error) {
       console.error('[GATE] Failed to announce gate with image:', error);
+      return false;
     }
 
-    if (this.activeTimers[chatId]) {
-      this.scheduleNextGate(sock, chatId, getDatabase, saveDatabase);
+  }
+
+  // Re-arm all currently initialised eligible groups from the moment of change.
+  static setGlobalInterval(hours, getDatabase, saveDatabase) {
+    const db = getDatabase();
+    db.system = db.system || {};
+    if (hours === null) delete db.system.gateSpawnIntervalHours;
+    else db.system.gateSpawnIntervalHours = hours;
+    db.gateSpawnMeta = db.gateSpawnMeta || {};
+    for (const [chatId, enabled] of Object.entries(db.gateSpawns || {})) {
+      if (!enabled || !chatId.endsWith('@g.us')) continue;
+      const meta = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+      meta.nextSpawnAt = hours === null ? null : Date.now() + hours * 60 * 60 * 1000;
     }
+    for (const [chatId, ctx] of Object.entries(this.activeContexts)) {
+      if (this.activeTimers[chatId]) clearTimeout(this.activeTimers[chatId]);
+      delete this.activeTimers[chatId];
+      if (db.gateSpawns?.[chatId] !== true) continue;
+      db.gateSpawnMeta = db.gateSpawnMeta || {};
+      db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+      db.gateSpawnMeta[chatId].nextSpawnAt = null;
+      this.scheduleNextGate(ctx.sock, chatId, ctx.getDatabase, ctx.saveDatabase);
+    }
+    if (saveDatabase) saveDatabase();
+  }
+
+  // Owner commands persist a delayed request before arming it. Existing gates
+  // are only retired after the new announcement is sent; paid gates are untouched.
+  static queueManual(sock, chatId, rank, getDatabase, saveDatabase, delayMs = 10000) {
+    const db = getDatabase();
+    db.gateManualSpawns = db.gateManualSpawns || {};
+    if (db.gateManualSpawns[chatId]) return false;
+    db.gateManualSpawns[chatId] = { rank, dueAt: Date.now() + delayMs, requestedAt: Date.now() };
+    if (saveDatabase) saveDatabase();
+    this.armManual(sock, chatId, getDatabase, saveDatabase);
+    return true;
+  }
+
+  static restoreManual(sock, getDatabase, saveDatabase) {
+    const pending = getDatabase().gateManualSpawns || {};
+    for (const chatId of Object.keys(pending)) {
+      if (chatId.endsWith('@g.us')) this.armManual(sock, chatId, getDatabase, saveDatabase);
+    }
+  }
+
+  static armManual(sock, chatId, getDatabase, saveDatabase) {
+    const pending = getDatabase().gateManualSpawns?.[chatId];
+    if (!pending || this.manualTimers[chatId] || this.manualInFlight.has(chatId)) return;
+    const delay = Math.max(0, Number(pending.dueAt) - Date.now());
+    this.manualTimers[chatId] = setTimeout(async () => {
+      delete this.manualTimers[chatId];
+      if (this.manualInFlight.has(chatId)) return;
+      this.manualInFlight.add(chatId);
+      try { await this.executeManual(sock, chatId, getDatabase, saveDatabase); }
+      catch (e) { console.error('[GATE] owner spawn error:', e.message); }
+      finally {
+        this.manualInFlight.delete(chatId);
+        const retry = getDatabase().gateManualSpawns?.[chatId];
+        if (retry) {
+          retry.dueAt = Date.now() + 60000;
+          if (saveDatabase) saveDatabase();
+          this.armManual(sock, chatId, getDatabase, saveDatabase);
+        }
+      }
+    }, delay);
+  }
+
+  static async executeManual(sock, chatId, getDatabase, saveDatabase) {
+    const db = getDatabase();
+    const pending = db.gateManualSpawns?.[chatId];
+    if (!pending) return;
+    sock = this.liveSocket(sock);
+    GateManager.rehydrateFromDb(db);
+    db.activeGates = db.activeGates || {};
+    let gate = pending.gateId && GateManager.getGate(pending.gateId);
+    if (!gate) {
+      gate = GateManager.spawnGate(chatId, pending.rank, pending.rank);
+      pending.gateId = gate.id;
+      db.activeGates[gate.id] = gate;
+      if (saveDatabase) saveDatabase();
+    }
+    const delivered = await this.announceGate(sock, chatId, gate);
+    if (!delivered) {
+      // Retain the pending record and new gate for a retry; do not remove an
+      // existing unbought gate after a failed announcement.
+      try { await sock.sendMessage(chatId, { text: `❌ Could not announce the ${pending.rank}-rank gate. The previous gate was not replaced; the request will retry in about a minute.` }); } catch (e) {}
+      return;
+    }
+    // A player may have bought an older gate during the send: never touch it.
+    for (const old of GateManager.getActiveGatesForChat(chatId)) {
+      if (old.id === gate.id || old.purchased || old.owned) continue;
+      old.active = false; old.broken = true;
+      if (db.activeGates[old.id]) { db.activeGates[old.id].active = false; db.activeGates[old.id].broken = true; }
+    }
+    db.gateSpawnMeta = db.gateSpawnMeta || {};
+    const meta = db.gateSpawnMeta[chatId] = db.gateSpawnMeta[chatId] || {};
+    meta.lastBuyableGateId = gate.id;
+    meta.lastUnboughtSpawnAt = gate.spawnTime;
+    meta.penaltyApplied = false;
+    meta.penaltyParticipants = await this.captureParticipants(sock, chatId, db);
+    delete db.gateManualSpawns[chatId];
+    if (saveDatabase) saveDatabase();
   }
 
   static stop(chatId) {
@@ -424,6 +556,7 @@ class GateSpawner {
       clearTimeout(this.activeTimers[chatId]);
       delete this.activeTimers[chatId];
     }
+    delete this.activeContexts[chatId];
   }
 }
 

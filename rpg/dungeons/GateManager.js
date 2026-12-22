@@ -230,9 +230,10 @@ class GateManager {
     return path.join(__dirname, '..', '..', 'assets', 'gates', file);
   }
 
-  static spawnGate(chatId, groupAverageRank = 'E') {
+  static spawnGate(chatId, groupAverageRank = 'E', forcedRank = null) {
+    if (forcedRank && !Object.prototype.hasOwnProperty.call(GATE_RANKS, forcedRank)) throw new Error('Invalid gate rank');
     const gateId = `G-${Date.now()}-${this.gateCounter++}`;
-    const rank = this.rollGateRank(groupAverageRank);
+    const rank = forcedRank || this.rollGateRank(groupAverageRank);
     const rankData = GATE_RANKS[rank] || GATE_RANKS['E'];
     const isFree = false;
     const isBoth = ['B','A','S','SS'].includes(rank);
