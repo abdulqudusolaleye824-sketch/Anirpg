@@ -296,12 +296,16 @@ async function sendButtons(sock, chatId, opts, quoted) {
   // On a real WhatsApp Desktop test, the direct v1 + full-biz / no-bot-node
   // DM variant (buttontest C) rendered while the other variants did not.
   // Apply that shape only to DMs that have not explicitly selected a format.
-  // Group sends and explicit diagnostic / bug-card options remain untouched.
+  // For groups, test B rendered and its quick-reply completed on Desktop.
+  // Use that shape by default; explicit diagnostic / bug-card options win.
   const o = { ...(opts || {}) };
   const formatKeys = ['viewOnceInteractive', 'directInteractive', 'nativeVersionOne', 'fullBiz', 'omitBotNode'];
   const explicitFormat = formatKeys.some(k => Object.prototype.hasOwnProperty.call(o, k));
   if (!_isGroup(chatId) && /@(?:s\.whatsapp\.net|lid)$/.test(String(chatId || '')) && !explicitFormat) {
     Object.assign(o, { directInteractive: true, nativeVersionOne: true, fullBiz: true, omitBotNode: true });
+  }
+  if (_isGroup(chatId) && !explicitFormat) {
+    Object.assign(o, { directInteractive: true, nativeVersionOne: true, fullBiz: true });
   }
   const text = o.text || '';
   const footer = o.footer || '';

@@ -25,7 +25,7 @@ module.exports = {
         ? '🧪 *Group button test*\nTwo harmless variants follow. Tell us which actual buttons appear and whether tapping them gives a confirmation.'
         : '🧪 *DM button test*\nThree harmless variants follow. Note which button appears and whether tapping it gives a confirmation. The numbered text copies are fallbacks, not proof that a button rendered.' }, { quoted: msg });
       const variants = group ? [
-        ['A', {}],
+        ['A', { directInteractive: false, nativeVersionOne: false, fullBiz: false }],
         ['B', { directInteractive: true, nativeVersionOne: true, fullBiz: true }],
       ] : [
         ['A', { viewOnceInteractive: true }],

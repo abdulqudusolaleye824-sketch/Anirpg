@@ -1,3 +1,7 @@
+## 1.0.262 — group button format
+- Default ordinary group native-flow buttons to the direct v1 format confirmed to render and complete a quick-reply test on WhatsApp Desktop.
+- Preserve explicitly selected formats and the group comparison diagnostic; other button types and devices still require real-device testing.
+
 ## 1.0.261 — owner DM investigation and session preservation
 - Add owner-only `/ownerblockcheck` to query Raven’s blocklist for the requesting owner’s known identities; report no other contacts and make no changes.
 - Preserve existing auth backups when automatic restore is disabled and stop deleting login state on an automatic logout signal; explicit fresh pairing remains unchanged.

@@ -35,9 +35,28 @@ const testButton = B.quickReplies([['Test', '/buttontest tap']]);
   const beforeGroupCopies = sent.length;
   await B.sendButtons(sock, group, { text: 'Synthetic group', buttons: testButton });
   const groupMsg = relays.at(-1);
-  assert(groupMsg.message.documentWithCaptionMessage);
-  assert(!groupMsg.message.interactiveMessage);
+  assert(groupMsg.message.interactiveMessage && !groupMsg.message.documentWithCaptionMessage);
+  assert.equal(groupMsg.message.interactiveMessage.nativeFlowMessage.messageVersion, 1);
+  assert.equal(groupMsg.options.additionalNodes.length, 1);
+  assert.equal(groupMsg.options.additionalNodes[0].content[1].tag, 'quality_control');
   assert.equal(sent.length, beforeGroupCopies);
+
+  // Extended group content is wire-shape coverage only, not a device test.
+  B._injectBaileys({ prepareWAMessageMedia: async () => ({ imageMessage: { url: 'synthetic-media' } }) });
+  sock.waUploadToServer = async () => ({});
+  const mediaResult = await B.sendButtons(sock, group, { text: 'Gate', image: Buffer.from('test'), buttons: testButton });
+  assert.equal(mediaResult.mode, 'interactive-media');
+  assert(relays.at(-1).message.interactiveMessage.header.imageMessage);
+  assert.equal(relays.at(-1).message.interactiveMessage.nativeFlowMessage.messageVersion, 1);
+  const beforeChunks = relays.length;
+  const multi = B.quickReplies([['one', '/a'], ['two', '/b'], ['three', '/c'], ['four', '/d']]);
+  await B.sendButtons(sock, group, { text: 'Multiple choices', buttons: multi });
+  assert.equal(relays.length, beforeChunks + 2);
+  assert.equal(relays[beforeChunks].message.interactiveMessage.nativeFlowMessage.buttons.length, 3);
+  assert.equal(relays[beforeChunks + 1].message.interactiveMessage.nativeFlowMessage.buttons.length, 1);
+  const picker = B.singleSelect('Pick', [{ title: 'Options', rows: [{ id: '/a', title: 'A' }] }]);
+  await B.sendButtons(sock, group, { text: 'Choose', buttons: picker });
+  assert.equal(relays.at(-1).message.interactiveMessage.nativeFlowMessage.buttons[0].name, 'single_select');
 
   await B.sendButtons(sock, dm, { text: 'Explicit A', buttons: testButton, viewOnceInteractive: true });
   assert(relays.at(-1).message.viewOnceMessage);
@@ -66,6 +85,6 @@ const testButton = B.quickReplies([['Test', '/buttontest tap']]);
   const old = JSON.stringify(db);
   await test.execute(sock, { key: { remoteJid: group } }, ['tap', 'B'], () => db, () => {}, owner);
   assert.equal(JSON.stringify(db), old);
-  console.log('PASS desktop DM C format, explicit DM variants, unchanged default group format, group diagnostics, readable DM fallback and relay failure');
+  console.log('PASS desktop DM C format, explicit DM variants, default group B format, group diagnostics, readable DM fallback and relay failure');
   console.log('NOT TESTED: WhatsApp Desktop rendering or real message delivery');
 })().catch(err => { console.error(err.stack); process.exitCode = 1; }).finally(() => { Module._load = originalLoad; });
