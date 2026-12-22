@@ -1,3 +1,7 @@
+## 1.0.259 — owner-only server IP lookup
+- Add `/serverip` for bot owners in a private DM. It reports the bot’s outbound public IP and running package version; it does not expose credentials, environment variables or database contents.
+- The returned address may be a NAT gateway rather than the VM’s own SSH IP. Errors remain private and do not include raw service responses.
+
 ## 1.0.258 — owner gate spawn and global timer
 - Add owner-only `/spawngate --rank S` (or `/spawngate --S`): summon that rank in the current group after 10 seconds, using the normal gate announcement and purchase rules. A successfully announced gate replaces only unbought gates; purchased gates and raids are unaffected.
 - Add owner-only `/gatetimer --2` to set automatic spawns globally in hours, bypassing daily caps while preserving the unbought-gate lock. `/gatetimer --default` restores the existing schedule and caps.
