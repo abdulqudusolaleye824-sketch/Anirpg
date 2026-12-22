@@ -1,3 +1,8 @@
+## 1.0.260 — WhatsApp Desktop DM button compatibility
+- Default ordinary DM button cards to the direct v1 format (diagnostic C) reported working on WhatsApp Desktop; preserve their readable fallback and respect explicitly selected formats.
+- Keep ordinary group button format unchanged. Allow owner `/buttontest platforms` in groups to compare the existing group format against a direct variant without changing game state.
+- Native rendering and taps remain subject to WhatsApp client behavior and require verification on real devices.
+
 ## 1.0.259 — owner-only server IP lookup
 - Add `/serverip` for bot owners in a private DM. It reports the bot’s outbound public IP and running package version; it does not expose credentials, environment variables or database contents.
 - The returned address may be a NAT gateway rather than the VM’s own SSH IP. Errors remain private and do not include raw service responses.

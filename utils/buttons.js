@@ -183,7 +183,9 @@ async function _relayChunk(sock, chatId, content, quoted, group, options = {}) {
     ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...content } } }
     : content;
   const waMsg = _genWA(chatId, outgoing, genOpts);
-  if (!(viewOnceInteractive && !group) && !(directInteractive && !group)) waMsg.message = _patchMd(waMsg.message);
+  // A caller can explicitly request the direct form for diagnostics in groups.
+  // Ordinary group messages keep the existing multi-device wrapper.
+  if (!(viewOnceInteractive && !group) && !directInteractive) waMsg.message = _patchMd(waMsg.message);
   // Push #78: relayMessage bypassed the sendMessage wrapper → no pacing, no
   // rate-overlimit backoff, no empty guard. Under spam that is exactly where
   // the blank bubbles came from (a rate-limited interactive relays as an
@@ -291,7 +293,16 @@ async function sendButtons(sock, chatId, opts, quoted) {
       }
     }
   } catch (e) {}
-  const o = opts || {};
+  // On a real WhatsApp Desktop test, the direct v1 + full-biz / no-bot-node
+  // DM variant (buttontest C) rendered while the other variants did not.
+  // Apply that shape only to DMs that have not explicitly selected a format.
+  // Group sends and explicit diagnostic / bug-card options remain untouched.
+  const o = { ...(opts || {}) };
+  const formatKeys = ['viewOnceInteractive', 'directInteractive', 'nativeVersionOne', 'fullBiz', 'omitBotNode'];
+  const explicitFormat = formatKeys.some(k => Object.prototype.hasOwnProperty.call(o, k));
+  if (!_isGroup(chatId) && /@(?:s\.whatsapp\.net|lid)$/.test(String(chatId || '')) && !explicitFormat) {
+    Object.assign(o, { directInteractive: true, nativeVersionOne: true, fullBiz: true, omitBotNode: true });
+  }
   const text = o.text || '';
   const footer = o.footer || '';
   const title = o.title || null;

@@ -20,9 +20,14 @@ module.exports = {
     }
 
     if (String(args[0] || '').toLowerCase() === 'platforms') {
-      if (String(chatId).endsWith('@g.us')) return sock.sendMessage(chatId, { text: '🔒 Use /buttontest platforms in DM.' }, { quoted: msg });
-      await sock.sendMessage(chatId, { text: '🧪 *DM button test*\nThree harmless variants follow. Note which button appears and whether tapping it gives a confirmation. The numbered text copies are fallbacks, not proof that a button rendered.' }, { quoted: msg });
-      const variants = [
+      const group = String(chatId).endsWith('@g.us');
+      await sock.sendMessage(chatId, { text: group
+        ? '🧪 *Group button test*\nTwo harmless variants follow. Tell us which actual buttons appear and whether tapping them gives a confirmation.'
+        : '🧪 *DM button test*\nThree harmless variants follow. Note which button appears and whether tapping it gives a confirmation. The numbered text copies are fallbacks, not proof that a button rendered.' }, { quoted: msg });
+      const variants = group ? [
+        ['A', {}],
+        ['B', { directInteractive: true, nativeVersionOne: true, fullBiz: true }],
+      ] : [
         ['A', { viewOnceInteractive: true }],
         ['B', { directInteractive: true, nativeVersionOne: true, fullBiz: true }],
         ['C', { directInteractive: true, nativeVersionOne: true, fullBiz: true, omitBotNode: true }],
