@@ -1728,31 +1728,9 @@ async function startup() {
     if (_fixed > 0) { console.log(`🛠️ Repaired ${_fixed} blessed rank(s).`); saveDatabase(); }
   } catch (e) { console.error('blessed-rank repair failed:', e.message); }
 
-  // ── Push #23: evict auth backups from the game DB (moved to disk) ──
-  try {
-    const dbNow = getDatabase();
-    if (dbNow && dbNow.authBackups && Object.keys(dbNow.authBackups).length > 0) {
-      const keys = Object.keys(dbNow.authBackups);
-      let freed = 0;
-      try { freed = Buffer.byteLength(JSON.stringify(dbNow.authBackups)); } catch {}
-      // Mirror each backup to disk first (best effort) so nothing is lost.
-      try {
-        const bdir = path.join(AUTH_DIR, '..', 'auth-backups');
-        fs.mkdirSync(bdir, { recursive: true });
-        for (const k of keys) {
-          try {
-            const f = path.join(bdir, k + '.json');
-            if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify({ files: (dbNow.authBackups[k] && dbNow.authBackups[k].files) || {}, updatedAt: (dbNow.authBackups[k] && dbNow.authBackups[k].updatedAt) || Date.now() }));
-          } catch {}
-        }
-      } catch {}
-      delete dbNow.authBackups;
-      saveDatabase();
-      console.log(`🧹 Moved auth backups out of game DB → disk (freed ${(freed / 1048576).toFixed(1)}MB, bots: ${keys.join(',')}). Mongo mirror unblocked.`);
-    }
-  } catch (e) {
-    console.error('authBackups migration error:', e.message);
-  }
+  // Preserve auth backups in both the game database and on disk. The previous
+  // best-effort migration could delete the database copy even after a failed
+  // filesystem write. Restoration remains separately controlled below.
 
   GateKeyManager.loadFromDB(getDatabase());
   console.log('🚪 GateKeyManager loaded');
@@ -1873,17 +1851,11 @@ async function startup() {
 
   // Push #82: BOT_BOOT_KEYS=hinata,mikasa forces the exact boot list (no
   // creds.json needed — an empty folder boots to a QR). BOT_NO_AUTH_RESTORE=1
-  // disables the backup restore below AND purges db.authBackups, so a wiped,
-  // corrupt (Bad MAC) session can never resurrect itself from Mongo.
+  // disables automatic backup restore below; it does not delete backups.
   const _forcedBoot = String(process.env.BOT_BOOT_KEYS || '').split(/[,\s]+/).map((k) => k.trim().toLowerCase()).filter((k) => k && ALL_PERSONALITY_KEYS.includes(k));
   const _noRestore = /^(1|true|yes)$/i.test(String(process.env.BOT_NO_AUTH_RESTORE || ''));
   if (_noRestore) {
-    try {
-      const dbNR = getDatabase();
-      if (dbNR && dbNR.authBackups) { delete dbNR.authBackups; saveDatabase(); console.log('🧹 BOT_NO_AUTH_RESTORE: purged db.authBackups'); }
-      const bdir = path.join(AUTH_DIR, '..', 'auth-backups');
-      if (fs.existsSync(bdir)) { fs.rmSync(bdir, { recursive: true, force: true }); console.log('🧹 BOT_NO_AUTH_RESTORE: removed auth-backups/'); }
-    } catch (e) { console.error('BOT_NO_AUTH_RESTORE purge error:', e.message); }
+    console.log('🔒 BOT_NO_AUTH_RESTORE: automatic backup restore disabled; existing backups preserved');
   }
   if (_forcedBoot.length) {
     for (const k of _forcedBoot) { try { fs.mkdirSync(path.join(AUTH_DIR, k), { recursive: true }); } catch (e) {} }

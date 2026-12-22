@@ -1,3 +1,8 @@
+## 1.0.261 — owner DM investigation and session preservation
+- Add owner-only `/ownerblockcheck` to query Raven’s blocklist for the requesting owner’s known identities; report no other contacts and make no changes.
+- Preserve existing auth backups when automatic restore is disabled and stop deleting login state on an automatic logout signal; explicit fresh pairing remains unchanged.
+- A negative blocklist match may be inconclusive when account identifiers are missing; real-world operation requires verification.
+
 ## 1.0.260 — WhatsApp Desktop DM button compatibility
 - Default ordinary DM button cards to the direct v1 format (diagnostic C) reported working on WhatsApp Desktop; preserve their readable fallback and respect explicitly selected formats.
 - Keep ordinary group button format unchanged. Allow owner `/buttontest platforms` in groups to compare the existing group format against a direct variant without changing game state.

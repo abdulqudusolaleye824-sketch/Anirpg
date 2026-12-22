@@ -2188,42 +2188,15 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
           return;
         }
 
-        console.log(`❌ AstraLink [${displayName}] logged out (code ${code}, creds not registered). Session quarantined for recovery — relink from AstraLink when ready.`);
+        // Stop retrying a suspected logout, but never erase the session or its
+        // saved associations automatically. A 401 alone cannot safely justify
+        // destroying session state; leave recovery to the owner.
+        console.log(`⚠️ AstraLink [${displayName}] disconnected (code ${code}). Session and backups retained; owner review required.`);
         _loggedOut.add(personalityKey);
         reconnectAttempts[personalityKey] = 0;
         _logout401s[personalityKey] = 0;
         delete botSockets[personalityKey];
-        if (hostBotKey === personalityKey) {
-          hostBotKey = null;
-        }
-
-        // Preserve first, clear second — and the backups are kept, not deleted.
-        const q = _authQuarantine(authDir, personalityKey, `close code ${code}`);
-        if (q) console.log(`🗄️ AstraLink [${displayName}] session archived: ${q}`);
-        try {
-          if (fs.existsSync(botAuthDir)) {
-            fs.rmSync(botAuthDir, { recursive: true, force: true });
-            console.log(`🧹 Cleared logged-out session directory for [${displayName}] (${botAuthDir})`);
-          }
-          _authWipe(personalityKey, 'logged out');
-        } catch (e) {
-          console.error(`⚠️ Could not purge auth dir for [${displayName}]:`, e.message);
-        }
-
-        try {
-          const db = getDatabase?.();
-          if (db) {
-            if (db.linkedBots?.[personalityKey]) delete db.linkedBots[personalityKey];
-            // Push #50: db.authBackups[key] is DELIBERATELY KEPT. Deleting it was
-            // what made an accidental/contested 401 unrecoverable.
-            if (db.botActive) {
-              for (const [cid, pKey] of Object.entries(db.botActive)) {
-                if (pKey === personalityKey) delete db.botActive[cid];
-              }
-            }
-            saveDatabase?.();
-          }
-        } catch (_) {}
+        if (hostBotKey === personalityKey) hostBotKey = null;
       }
     } else if (connection === 'open') {
       sock._openAt = Date.now(); // Push #88g: settle-window anchor for the first group sends
