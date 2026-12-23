@@ -1,3 +1,7 @@
+## 1.0.263 — per-bot group list and help update
+- List live memberships one bot at a time, with hidden groups separate, explicit failures, and guarded cleanup only after repeated successful checks.
+- Update privileged help entries; real WhatsApp behaviour requires verification.
+
 ## 1.0.262 — group button format
 - Default ordinary group native-flow buttons to the direct v1 format confirmed to render and complete a quick-reply test on WhatsApp Desktop.
 - Preserve explicitly selected formats and the group comparison diagnostic; other button types and devices still require real-device testing.

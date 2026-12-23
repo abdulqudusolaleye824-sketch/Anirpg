@@ -1,6 +1,6 @@
 {
   "name": "ani-rpg-bot",
-  "version": "1.0.262",
+  "version": "1.0.263",
   "description": "WhatsApp RPG Bot using Baileys",
   "main": "index.js",
   "scripts": {

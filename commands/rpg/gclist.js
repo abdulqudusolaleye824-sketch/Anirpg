@@ -1,100 +1,53 @@
-// /gclist — List tracked non-main groups the bot joined.
-// Usable in mod DM + the mods GC. Bot mods/owner only.
-// Excludes --main (subscription-home) groups.
-
+// Live memberships per bot; historical registry is never treated as proof.
 'use strict';
-
-const Perms = require('../../utils/permissions');
-const AstralGroups = (() => { try { return require('../../rpg/utils/AstralGroups'); } catch (e) { return null; } })();
-
-module.exports = {
-  name: 'gclist',
-  aliases: ['gcs', 'joinedgcs', 'gchidden', 'hiddengcs'],
-  description: 'List tracked non-main groups (mod DM + mods GC)',
-  usage: '/gclist',
-
-  async execute(sock, msg, args, getDatabase, saveDatabase, sender) {
-    const chatId = msg.key?.remoteJid;
-    const db = getDatabase();
-
-    if (!Perms.isBotMod(db, sender)) {
-      return sock.sendMessage(chatId, { text: '❌ Only bot moderators can use this command.' }, { quoted: msg });
+const Perms=require('../../utils/permissions');
+const AstralGroups=(()=>{try{return require('../../rpg/utils/AstralGroups');}catch(_){return null;}})();
+const Membership=require('../../rpg/utils/GroupMembershipList');
+module.exports={
+  name:'gclist',aliases:['gcs','joinedgcs','gchidden','hiddengcs'],
+  description:'List a bot’s current groups (bot mods, DM or mods GC)',
+  usage:'/gclist [bot name] (e.g. /gclist rem); /gchidden [bot name]',
+  async execute(sock,msg,args,getDatabase,saveDatabase,sender){
+    const chatId=msg.key?.remoteJid, db=getDatabase();
+    if(!Perms.isBotMod(db,sender)) return sock.sendMessage(chatId,{text:'❌ Only bot moderators can use this command.'},{quoted:msg});
+    if(chatId?.endsWith('@g.us') && !(AstralGroups && AstralGroups.hosts(db,chatId,'mods'))) return sock.sendMessage(chatId,{text:'❌ Use this in my DM or the mods GC.'},{quoted:msg});
+    const input=String(args?.[0]||'').toLowerCase();
+    if((args||[]).length>1) return sock.sendMessage(chatId,{text:'Usage: /gclist [bot name] · /gchidden [bot name]'}, {quoted:msg});
+    let sockets={}; try{sockets=require('../../bots/MultiSocketManager').getAllSockets()||{};}catch(_){}
+    const known=[...new Set([...Object.keys(sockets),...Object.keys(db.linkedBots||{})])];
+    let current=Object.keys(sockets).find(k=>sockets[k]===sock || (sock?.user?.id && sockets[k]?.user?.id===sock.user.id));
+    if(!current && sock?.user?.id){current='current';sockets[current]=sock;known.push(current);}
+    const key=input ? known.find(k=>k.toLowerCase()===input) : current;
+    if(!key) return sock.sendMessage(chatId,{text:`❌ ${input ? `Unknown bot “${input}”.` : 'Could not identify this bot.'}\nAvailable: ${known.join(', ')||'none'}\nUsage: /gclist [bot name]`},{quoted:msg});
+    const target=sockets[key];
+    const invoked=String(this?._invokedAs||msg.message?.conversation||msg.message?.extendedTextMessage?.text||'').trim();
+    const hiddenView=/^\/?(?:gchidden|hiddengcs)\b/i.test(invoked);
+    const entries=Object.values(db.botJoinedGCs||{}).filter(e=>e?.groupId);
+    const hidden=new Set(entries.filter(e=>e.silent).map(e=>e.groupId));
+    const visible=entries.filter(e=>(hiddenView?!!e.silent:!hidden.has(e.groupId)) && (!e.botKey || String(e.botKey).toLowerCase()===key.toLowerCase()));
+    const result=await Membership.fetch(key,target);
+    const header=`${hiddenView?'🤫':'📋'} *${key.toUpperCase()} — ${hiddenView?'hidden groups':'current groups'}*`;
+    if(!result.groups){
+      const out=[header,'',`⚠️ Live membership unavailable: ${result.error}.`, 'No groups have been marked as left or removed.'];
+      if(visible.length){out.push('',`*Unverified tracked records* (${visible.length}; not a live list):`);for(const e of visible.sort((a,b)=>(a.serial||0)-(b.serial||0)))out.push(`#${e.serial} — ${e.name && e.name!=='Unknown group'?e.name:'Name unavailable'} · ${e.groupId}`);}
+      out.push('','Try /gclist <bot name> later. /gchidden <bot name> shows silent records.');
+      return sock.sendMessage(chatId,{text:out.join('\n')},{quoted:msg});
     }
-
-    const inGroup = !!(chatId && chatId.endsWith('@g.us'));
-    if (inGroup && !(AstralGroups && AstralGroups.hosts(db, chatId, 'mods'))) {
-      return sock.sendMessage(chatId, { text: '❌ Use this in my DM or the mods GC.' }, { quoted: msg });
+    const cleanup=Membership.reconcile(db,key,result,saveDatabase);
+    let mainIds=new Set();try{for(const g of AstralGroups?.getAll(db)||[])if(g?.isMain&&g.groupId)mainIds.add(g.groupId);}catch(_){}
+    const list=[...result.groups.values()].filter(g=>hiddenView?hidden.has(g.id):!hidden.has(g.id)).sort((a,b)=>(a.name||a.id).localeCompare(b.name||b.id));
+    const out=[`${header} (${list.length})`,`${result.cached?'Cached check':'Checked'}: ${new Date(result.at).toISOString().replace('T',' ').slice(0,19)} UTC`, ''];
+    if(!list.length)out.push('No visible groups in this verified response.');
+    for(const g of list){
+      const rows=visible.filter(e=>e.groupId===g.id); const named=rows.find(e=>e.name&&e.name!=='Unknown group');
+      const title=g.name||named?.name||'Name unavailable';
+      const serials=rows.map(e=>`#${e.serial}`).join(', ');
+      out.push(`• *${title}*${mainIds.has(g.id)?' [main]':''}${serials?` · ${serials}`:' [untracked]'}`);
+      out.push(`  ${g.id}${rows.find(e=>e.link)?.link?` · ${rows.find(e=>e.link).link}`:''}`);
     }
-
-    // Exclude --main groups.
-    let mainIds = new Set();
-    try {
-      if (AstralGroups) {
-        for (const g of AstralGroups.getAll(db)) {
-          if (g && g.isMain && g.groupId) mainIds.add(g.groupId);
-        }
-      }
-    } catch (e) {}
-
-    const joined = db.botJoinedGCs || {};
-    // Push #96h-u: /gchidden lists ONLY the --silent GCs; /gclist hides them.
-    const _hiddenView = /^gchidden$|^hiddengcs$/i.test(String(this && this._invokedAs || '')) || /^\/?gchidden\b|^\/?hiddengcs\b/i.test(String(msg.message?.conversation || msg.message?.extendedTextMessage?.text || '').trim());
-    const list = Object.values(joined)
-      .filter((e) => e && e.groupId && !mainIds.has(e.groupId) && (_hiddenView ? !!e.silent : !e.silent)) // Push #77: --silent GCs hidden
-      .sort((a, b) => (a.serial || 0) - (b.serial || 0));
-
-    // Best-effort fresh names (skip refresh for very long lists).
-    const names = {};
-    if (list.length <= 25 && typeof sock.groupMetadata === 'function') {
-      for (const e of list) {
-        try {
-          const meta = await sock.groupMetadata(e.groupId);
-          if (meta && meta.subject) names[e.groupId] = meta.subject;
-        } catch (err) {}
-      }
-    }
-
-    const lines = [_hiddenView ? `🤫 *Hidden GCs* (${list.length})` : `📋 *Tracked GCs* (${list.length})`, ``];
-    if (!list.length) lines.push(_hiddenView ? 'No tracked hidden groups.' : 'No tracked non-main groups.');
-    for (const e of list) {
-      const when = e.joinedAt ? new Date(e.joinedAt).toLocaleDateString() : '—';
-      lines.push(`*#${e.serial}* — ${names[e.groupId] || e.name || 'Unknown group'}`);
-      lines.push(`└ ${e.link || 'no link'} · joined ${when}`);
-    }
-    // Tracked entries are not the same as actual memberships. Discover live
-    // memberships without assigning or deleting serials; failures are explicit.
-    if (!_hiddenView) {
-      let sockets = {};
-      try { sockets = require('../../bots/MultiSocketManager').getAllSockets() || {}; } catch (_) {}
-      if (!Object.values(sockets).some(s => s === sock) && sock?.user?.id) sockets = { ...sockets, current: sock };
-      const hidden = new Set(Object.values(joined).filter(e => e && e.silent).map(e => e.groupId));
-      const tracked = new Set(list.map(e => e.groupId));
-      const seen = new Map();
-      const errors = [];
-      let checked = 0;
-      for (const [key, s] of Object.entries(sockets)) {
-        if (!s?.user?.id || s.ws?.isOpen === false || (typeof s.ws?.readyState === 'number' && s.ws.readyState !== 1)) { errors.push(`${key}: offline`); continue; }
-        if (typeof s.groupFetchAllParticipating !== 'function') { errors.push(`${key}: group list unavailable`); continue; }
-        try {
-          const groups = await s.groupFetchAllParticipating();
-          if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('invalid group list');
-          checked++;
-          for (const [id, meta] of Object.entries(groups)) {
-            if (!id.endsWith('@g.us') || hidden.has(id) || tracked.has(id)) continue;
-            if (!seen.has(id)) seen.set(id, { name: meta?.subject || id, bots: [] });
-            seen.get(id).bots.push(key);
-          }
-        } catch (err) { errors.push(`${key}: ${String(err?.message || err).slice(0, 100)}`); }
-      }
-      for (const key of Object.keys(db.linkedBots || {})) if (!sockets[key]) errors.push(`${key}: offline`);
-      lines.push('', `*Other live memberships* (${seen.size} groups; ${checked} bot(s) checked)`);
-      if (!seen.size) lines.push('None found in successfully checked bot accounts.');
-      for (const [id, e] of seen) lines.push(`• ${e.name} (${e.bots.join(', ')})${mainIds.has(id) ? ' [main]' : ' [untracked]'}\n  ${id} · no /leavegc serial`);
-      if (errors.length) lines.push(`⚠️ Incomplete: ${errors.join('; ')}`);
-      if (!checked && !errors.length) lines.push('⚠️ No connected bot accounts available to check.');
-    }
-    lines.push(``, `📌 /leavegc <serial> — leave a tracked GC (mod DM)`);
-
-    return sock.sendMessage(chatId, { text: lines.join('\n') }, { quoted: msg });
-  },
+    if(cleanup.removed)out.push('',`🧹 Removed ${cleanup.removed} confirmed stale tracking record(s).`);
+    if(cleanup.pending)out.push('',`ℹ️ ${cleanup.pending} old record(s) absent from this check; recheck after 5 minutes to confirm before removing.`);
+    out.push('','/gclist <bot name> · /gchidden <bot name> · /leavegc <serial> (mod DM; affects multiple bots)');
+    return sock.sendMessage(chatId,{text:out.join('\n')},{quoted:msg});
+  }
 };
