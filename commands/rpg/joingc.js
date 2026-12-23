@@ -122,7 +122,7 @@ module.exports = {
     }
 
     // Push #96h-u: lowest FREE serial (left GCs no longer take up numbers).
-    let serial = 1; while (joined[serial]) serial++;
+    let serial = 1; while (joined[serial] || require('../../rpg/utils/GroupMembershipList').isReservedMainSerial(db, serial)) serial++;
     db.gcSerialCounter = Math.max(db.gcSerialCounter || 0, serial);
     joined[serial] = {
       serial,

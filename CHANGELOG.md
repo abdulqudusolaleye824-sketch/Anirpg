@@ -1,3 +1,8 @@
+## 1.0.264 — protected main group serials
+- Display stable serials for live main groups, reusing existing tracking serials when possible without inventing bot membership.
+- Protect main groups from /leavegc; reserve new serials separately and avoid collisions.
+- Real WhatsApp operation still needs verification.
+
 ## 1.0.263 — per-bot group list and help update
 - List live memberships one bot at a time, with hidden groups separate, explicit failures, and guarded cleanup only after repeated successful checks.
 - Update privileged help entries; real WhatsApp behaviour requires verification.

@@ -117,7 +117,7 @@ function trackJoin(db, groupId, personalityKey, byJid, sock) {
   const joined = db.botJoinedGCs;
   const dup = Object.values(joined).find(e => e && e.groupId === groupId && (!e.botKey || e.botKey === personalityKey));
   if (dup) return dup;
-  let serial = 1; while (joined[serial]) serial++;
+  let serial = 1; while (joined[serial] || require('./GroupMembershipList').isReservedMainSerial(db, serial)) serial++;
   db.gcSerialCounter = Math.max(db.gcSerialCounter || 0, serial);
   joined[serial] = { serial, groupId, name: 'Unknown group', link: null, code: null, botKey: personalityKey, joinedAt: Date.now(), joinedBy: String(byJid || '').split(':')[0].split('@')[0], silent: false, viaAdd: true };
   try { if (sock && typeof sock.groupMetadata === 'function') sock.groupMetadata(groupId).then(m => { if (m && m.subject && joined[serial]) joined[serial].name = m.subject; }).catch(() => {}); } catch (e) {}

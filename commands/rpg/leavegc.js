@@ -27,10 +27,19 @@ module.exports = {
     const serial = parseInt((args[0] || '').trim(), 10);
     const joined = db.botJoinedGCs || {};
     const entry = Number.isFinite(serial) ? joined[serial] : null;
+    if (!entry && require('../../rpg/utils/GroupMembershipList').isReservedMainSerial(db, serial)) {
+      return sock.sendMessage(chatId, { text: `🔒 GC #${serial} is a main-group identifier. /leavegc cannot remove bots from a protected main group.` }, { quoted: msg });
+    }
     if (!entry) {
       return sock.sendMessage(chatId, {
         text: '❌ Unknown GC serial.\n\nUsage: /leavegc <gc serial>\nUse /gclist to see serials.',
       }, { quoted: msg });
+    }
+
+    // Main-group numbers are identifiers, never permission to leave a main GC.
+    // Also protect legacy main entries originally registered by /joingc.
+    if (require('../../rpg/utils/GroupMembershipList').isProtectedMain(db, entry.groupId, entry)) {
+      return sock.sendMessage(chatId, { text: `🔒 GC #${entry.serial} is a protected main group. /leavegc cannot remove bots from a main group.` }, { quoted: msg });
     }
 
     // Prefer the socket that originally joined; fall back to the current socket.

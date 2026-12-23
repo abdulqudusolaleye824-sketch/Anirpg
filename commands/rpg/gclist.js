@@ -34,20 +34,24 @@ module.exports={
       return sock.sendMessage(chatId,{text:out.join('\n')},{quoted:msg});
     }
     const cleanup=Membership.reconcile(db,key,result,saveDatabase);
-    let mainIds=new Set();try{for(const g of AstralGroups?.getAll(db)||[])if(g?.isMain&&g.groupId)mainIds.add(g.groupId);}catch(_){}
+    const isMain=(gid)=>Membership.isProtectedMain(db,gid);
     const list=[...result.groups.values()].filter(g=>hiddenView?hidden.has(g.id):!hidden.has(g.id)).sort((a,b)=>(a.name||a.id).localeCompare(b.name||b.id));
     const out=[`${header} (${list.length})`,`${result.cached?'Cached check':'Checked'}: ${new Date(result.at).toISOString().replace('T',' ').slice(0,19)} UTC`, ''];
     if(!list.length)out.push('No visible groups in this verified response.');
+    let newMainSerials=0;
     for(const g of list){
-      const rows=visible.filter(e=>e.groupId===g.id); const named=rows.find(e=>e.name&&e.name!=='Unknown group');
+      const main=isMain(g.id);
+      if(main){const reserved=Membership.ensureMainSerial(db,g.id,g.name,hiddenView);if(reserved && !entries.some(e=>e.groupId===g.id && Number(e.serial)===Number(reserved.entry.serial))){entries.push(reserved.entry);}if(reserved?.created)newMainSerials++;}
+      const rows=(main?entries.filter(e=>e.groupId===g.id && !!e.silent===hiddenView):visible.filter(e=>e.groupId===g.id)); const named=rows.find(e=>e.name&&e.name!=='Unknown group');
       const title=g.name||named?.name||'Name unavailable';
       const serials=rows.map(e=>`#${e.serial}`).join(', ');
-      out.push(`• *${title}*${mainIds.has(g.id)?' [main]':''}${serials?` · ${serials}`:' [untracked]'}`);
+      out.push(`• *${title}*${main?' [main; protected]':''}${serials?` · ${serials}`:' [untracked]'}`);
       out.push(`  ${g.id}${rows.find(e=>e.link)?.link?` · ${rows.find(e=>e.link).link}`:''}`);
     }
+    if(newMainSerials && typeof saveDatabase==='function')saveDatabase();
     if(cleanup.removed)out.push('',`🧹 Removed ${cleanup.removed} confirmed stale tracking record(s).`);
     if(cleanup.pending)out.push('',`ℹ️ ${cleanup.pending} old record(s) absent from this check; recheck after 5 minutes to confirm before removing.`);
-    out.push('','/gclist <bot name> · /gchidden <bot name> · /leavegc <serial> (mod DM; affects multiple bots)');
+    out.push('','/gclist <bot name> · /gchidden <bot name> · /leavegc <serial> (mod DM; affects multiple bots; main protected)');
     return sock.sendMessage(chatId,{text:out.join('\n')},{quoted:msg});
   }
 };

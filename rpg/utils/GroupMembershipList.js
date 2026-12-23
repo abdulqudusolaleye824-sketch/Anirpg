@@ -41,11 +41,31 @@ async function fetch(key, sock) {
   })();
   pending.set(key,operation);try{return await operation;}finally{if(pending.get(key)===operation)pending.delete(key);}
 }
+function isProtectedMain(db, gid, entry) {
+  return !!(entry?.mainSerial || db?.astralGroups?.[gid]?.isMain ||
+    (db?.announceGC===gid && db?.groupGuardAllow?.[gid]));
+}
+// Stable global serials in a separate registry: never claim a membership or
+// add a group to GroupGuard's allowlist. Existing /joingc serials are reused.
+function isReservedMainSerial(db, serial) {
+  return Object.values(db?.mainGroupSerials||{}).some(v=>Number(v?.serial)===Number(serial));
+}
+function ensureMainSerial(db, gid, name, silent) {
+  if (!isProtectedMain(db,gid) || !/^\d+(?:-\d+)?@g\.us$/.test(gid)) return null;
+  if (!db.mainGroupSerials || typeof db.mainGroupSerials!=='object') db.mainGroupSerials={};
+  const reserved=db.mainGroupSerials[gid];
+  if(reserved) return {entry:{...reserved,groupId:gid,silent:!!silent},created:false};
+  const existing=Object.values(db.botJoinedGCs||{}).find(e=>e?.groupId===gid && Number.isInteger(Number(e.serial)) && Number(e.serial)>0 && !!e.silent===!!silent);
+  if(existing) return {entry:existing,created:false};
+  let serial=1;while((db.botJoinedGCs||{})[serial] || isReservedMainSerial(db,serial))serial++;
+  const entry={serial,name:name||'Unknown group'};db.mainGroupSerials[gid]=entry;
+  return {entry:{...entry,groupId:gid,silent:!!silent},created:true};
+}
 function reconcile(db, key, result, save) {
   if (!result?.groups || result.cached) return {removed:0, pending:0};
   let removed=0, waiting=0; const now=result.at;
   for(const [serial,e] of Object.entries(db.botJoinedGCs||{})) {
-    if (!e || String(e.botKey||'').toLowerCase()!==String(key).toLowerCase() || !e.groupId) continue;
+    if (!e || String(e.botKey||'').toLowerCase()!==String(key).toLowerCase() || !e.groupId || isProtectedMain(db,e.groupId,e)) continue;
     const marker=JSON.stringify([key,result.identity,serial,e.groupId,e.joinedAt||null]);
     if(result.groups.has(e.groupId)) { absentSince.delete(marker); continue; }
     // A scan that began before this record was added cannot prove departure.
@@ -59,4 +79,4 @@ function reconcile(db, key, result, save) {
   if(removed) { const used=Object.keys(db.botJoinedGCs||{}).map(Number).filter(Number.isFinite);db.gcSerialCounter=used.length?Math.max(...used):0; if(typeof save==='function') save(); }
   return {removed,pending:waiting};
 }
-module.exports={online,parse,fetch,reconcile};
+module.exports={online,parse,fetch,reconcile,isProtectedMain,ensureMainSerial,isReservedMainSerial};
