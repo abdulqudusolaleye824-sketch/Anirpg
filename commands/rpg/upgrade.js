@@ -34,7 +34,8 @@ module.exports = {
     // ═══════════════════════════════════════════════════════════════
     if (action === 'allocate' || action === 'add' || action === 'invest') {
       const statName = args[1]?.toLowerCase();
-      const amount = parseInt(args[2]) || 1;
+      const amountText = args[2];
+      const amount = amountText === undefined ? 1 : (/^[0-9]+$/.test(amountText) ? Number(amountText) : NaN);
 
       if (!statName) {
         return sock.sendMessage(chatId, { 
@@ -98,9 +99,9 @@ module.exports = {
         }, { quoted: msg });
       }
 
-      if (amount < 1 || amount > 100) {
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000) {
         return sock.sendMessage(chatId, { 
-          text: '❌ Amount must be between 1 and 100!' 
+          text: '❌ Amount must be a whole number between 1 and 1,000,000!' 
         }, { quoted: msg });
       }
 

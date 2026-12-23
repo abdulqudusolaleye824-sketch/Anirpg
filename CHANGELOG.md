@@ -1,3 +1,7 @@
+## 1.0.265 — upgrade allocation limit
+- Raise the per-command allocation limit to 1,000,000; reject invalid amounts instead of silently changing them.
+- Existing point balances and total allocation behavior are unchanged.
+
 ## 1.0.264 — protected main group serials
 - Display stable serials for live main groups, reusing existing tracking serials when possible without inventing bot membership.
 - Protect main groups from /leavegc; reserve new serials separately and avoid collisions.
