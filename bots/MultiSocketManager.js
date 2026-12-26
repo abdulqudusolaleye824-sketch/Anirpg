@@ -2640,6 +2640,17 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
     } catch (e) {}
 
     const config = readConfigCached();
+    // Only the owner can arm this short-lived, one-message story chat mode.
+    // Do not capture commands or media; unrelated DMs are otherwise unchanged.
+    try {
+      const _storyPlain = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+      const _storyInput = String(_storyPlain).trim();
+      if (!isGroup && _storyInput && !/^[.!/]/.test(_storyInput) &&
+          !(_storyInput.startsWith(config.prefix)) &&
+          require('../rpg/story/OwnerPreview').isPendingChat(db,sender,chatId,_storyInput)) {
+        messageText = config.prefix + 'astrapreview chat ' + _storyInput;
+      }
+    } catch (_) { /* preview must not break ordinary ingress */ }
     // Story-preview dot commands only; do not alter the existing slash command namespace.
     const _storyDot = /^\.(help|story|chat)(?=\s|$)([\s\S]*)$/i.exec(messageText.trim());
     if (_storyDot) messageText = config.prefix + 'astrapreview ' + _storyDot[1].toLowerCase() + _storyDot[2];

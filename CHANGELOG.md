@@ -1,3 +1,8 @@
+## 1.0.267 — owner story dialogue controls
+
+- Include forest scene imagery with scripted dialogue replies.
+- Add Chat and Next controls with readable fallback and short-lived owner-DM chat input.
+
 ## 1.0.266 — owner story preview and fixed-rank gate raids
 
 - Add private owner-only Chapter 1 forest scene preview and dot commands.
