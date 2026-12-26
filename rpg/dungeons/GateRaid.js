@@ -945,7 +945,8 @@ function enter(sender, name, key, keyData, gate, db) {
   if (!_wasIn && raid.status === 'active' && m) {
     m.ready = true; lateJoin = true;
     try { require('../utils/CombatReset').clearParty(db, [sender]); } catch (e) {}
-    try { gate.calibrated = null; calibrateToParty(gate, raid, db); applyMonsterScaling(gate); } catch (e) {}
+    // Late arrivals do not change an active gate's difficulty or existing monster HP.
+    try { if (!gate.calibrated) calibrateToParty(gate, raid, db); } catch (e) {}
   }
   return { ok: true, mode: 'party', raid, rel, lateJoin };
 }
@@ -1008,7 +1009,8 @@ function start(sender, keyData, gate, db) {
   // 10-30 (owner): UNDERSTAFFED PARTY (<3 raiders) — 90%: the gate turns RED, hides a DOUBLE dungeon, THREE
   // leaks are planted and every beast is silently ×4 (+300%). Nothing in chat says why; the System warned them.
   const _crew = (raid.members || []).length;
-  if (_crew < UNDERSTAFF_MIN && !gate.isDouble && Math.random() < UNDERSTAFF_CHANCE) { gate.understaffed = true; gate.silentBuff = UNDERSTAFF_MULT; }
+  // Fixed-rank raids do not add penalties or special events based on party size.
+  if (gate.calibrated?.mode !== 'fixed-rank-v1' && _crew < UNDERSTAFF_MIN && !gate.isDouble && Math.random() < UNDERSTAFF_CHANCE) { gate.understaffed = true; gate.silentBuff = UNDERSTAFF_MULT; }
   if (!gate.isDouble) {
     if (gate.understaffed || Math.random() < RED_GATE_CHANCE) {
       gate.redGate = true; notes.push(RED_GATE_TEXT);
@@ -1048,11 +1050,7 @@ const UNDERSTAFF_WARNINGS = [
 function understaffWarning(n) { return UNDERSTAFF_WARNINGS[Math.floor(Math.random() * UNDERSTAFF_WARNINGS.length)](Number(n) || 0); }
 // Returns a warning text when the leader must confirm first (and arms the confirmation for 3 minutes); null = go ahead.
 function understaffGate(raid) {
-  if (!raid || (raid.members || []).length >= UNDERSTAFF_MIN) return null;
-  const now = Date.now();
-  if (raid.understaffWarnedAt && now - raid.understaffWarnedAt < 3 * 60 * 1000) return null;
-  raid.understaffWarnedAt = now;
-  return understaffWarning((raid.members || []).length);
+  return null; // No party-size difficulty penalty or penalty confirmation for new raids.
 }
 const DOUBLE_DUNGEON_CHANCE = 0.05;
 const LEAK_CHANCE = 0.05; // Push #97: much rarer (was 0.17)
@@ -1301,69 +1299,20 @@ function ensureMonsters(gate) {
   gate.monsters = built; gate.monstersPending = false; gate.calibrated = null;
   return true;
 }
+// Fixed-rank difficulty for newly started raids. The historical function name is
+// retained for callers, but no player, party, level, equipment or luck stats are
+// consulted. Existing calibrated raids keep their old snapshot until completion.
 function calibrateToParty(gate, raid, db) {
   if (!gate || !raid || !Array.isArray(raid.members) || !raid.members.length) return null;
-  try { ensureMonsters(gate); } catch (e) {} // Push #103k-d
+  try { ensureMonsters(gate); } catch (e) {}
   if (gate.calibrated) return gate.calibrated;
-  // Push #88: monsters are calibrated to the party's TOTAL accumulated stats
-  // (ATK + DEF + HP + SPD across every hunter, with gear/titles/pets/passives)
-  // AND the hunters' levels — not just a "power" figure. Severity runs up to
-  // 10× the rank's base monster so a maxed party still meets a real threat,
-  // while a fresh party at the right rank sees ~1×. Every floor is stronger
-  // than the last (see floorMultiplier).
-  let sumAtk = 0, sumDef = 0, sumHp = 0, sumSpd = 0, sumLvl = 0, n = 0;
-  const _perTotal = [], _perLvl = []; // Push #103j (BUG-138): severity follows the party's MEDIAN hunter, not its strongest
-  for (const m of raid.members) {
-    const u = db && db.users ? db.users[m.id] : null;
-    if (!u) continue;
-    n++;
-    const ts = totalStatsOf(u, m.id);
-    sumAtk += ts.atk; sumDef += ts.def; sumHp += ts.maxHp; sumSpd += ts.speed; sumLvl += ts.level;
-    _perTotal.push(ts.atk + ts.def + ts.maxHp / 8 + ts.speed); _perLvl.push(ts.level);
-  }
-  if (!n) return null;
-  const _median = (arr) => { const a = arr.slice().sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a.length === 2 ? a[0] * 0.6 + a[1] * 0.4 : (a[m - 1] + a[m]) / 2); };
-  const rd = GATE_RANKS[gate.rank] || GATE_RANKS.E;
-  const [lo, hi] = rd.monsterRange || [15, 45];
-  const rankAtk = (lo + hi) / 2;                      // what the rank table assumes a monster hits for
-  // Expected TOTAL for a party that "belongs" at this rank: each hunter ≈
-  // 2.5× rank ATK offence, 6× rank ATK worth of DEF+HP/8, 20 speed, and the
-  // rank's typical level.
-  const rankLevel = { E: 8, D: 18, C: 30, B: 45, A: 65, S: 85 }[gate.rank] || 8;
-  const expectedPer = rankAtk * 2.5 + rankAtk * 6 + 20;
-  const total = sumAtk + sumDef + sumHp / 8 + sumSpd;
-  // Push #103k (owner call): the gate scales to the STRONGEST hunter in the party — an E and an A standing side by side meet
-  // the same beast and take the same hit (the median rule of #103j is retired).
-  const statRatio = Math.max(..._perTotal) / Math.max(1, expectedPer);
-  const avgLvl = sumLvl / n;
-  const lvlRatio = Math.max(..._perLvl) / rankLevel;
-  // Blend: stats carry most of the weight, level keeps high-rank hunters honest
-  // even if they walk in under-geared. sqrt(n): more hunters → tougher gate.
-  // Push #103k (owner call): party SIZE no longer inflates the beasts' hits. Instead every gate silently needs a CREW
-  // (S: 4 easy … 7 tough; see CREW_NEED) — the beasts' HP is budgeted for that many hunters of the gate's rank, so a short
-  // crew fights a long, punishing raid and a full crew clears it. Never announced.
-  const ratio = (statRatio * 0.7 + lvlRatio * 0.3) * 1.35;
-  const luck = partyLuck(raid, db);
-  let severity = 0.3 + ratio * 0.8; // Push #97: a lone Lv.1 lands on the E floor (0.6); a right-rank party ≈1.1; strong parties climb to the cap
-  // Push #97: every rank has a strength BAND (min…max). The party's stats decide where inside the band the
-  // gate lands — never a push-over, never a wall: a fresh Lv.1 meets E at its floor, a Lv.50+ hunter walking
-  // into E meets the E ceiling (still an easy solo). A daily flex (±12%, same for everyone that day) keeps
-  // the same rank feeling different from one day to the next.
-  const _band = SEVERITY_BAND[String(gate.rank || 'E').toUpperCase()] || SEVERITY_BAND.E;
-  severity = Math.max(_band[0], Math.min(_band[1], severity));
-  severity = severity * dayFlex(gate.rank);
-  severity = severity * (1 - luck / 100);
-  severity = Math.round(severity * 100) / 100;
-  const expected = Math.round(expectedPer * n);
-  gate.calibrated = { severity, label: null, partyPower: Math.floor(total), expected, luck, members: n, avgLevel: Math.round(avgLvl), avgSpeed: Math.round(sumSpd / n), avgAtk: Math.round(sumAtk / n), at: Date.now() };
+  const rank = String(gate.rank || 'E').toUpperCase();
+  const pct = Number(gate.preRollStrengthPct || gate.strengthPct) || 100;
+  gate.preRollStrengthPct = pct;
+  gate.calibrated = { mode: 'fixed-rank-v1', severity: 1, label: GateManager.strengthLabel(pct), at: Date.now() };
+  gate.severityNote = 'fixed gate rank and original gate roll; not adjusted to the party';
+  gate.strengthLabel = GateManager.strengthLabel(pct);
   applyMonsterScaling(gate);
-  const label = severityLabel(severity);
-  gate.calibrated.label = label;
-  // The strength shown everywhere IS the applied severity from now on.
-  gate.preRollStrengthPct = gate.preRollStrengthPct || gate.strengthPct || null;
-  gate.strengthPct = Math.round(severity * 100);
-  gate.strengthLabel = label;
-  gate.severityNote = `party total stats ${Math.floor(total).toLocaleString()} · avg Lv.${Math.round(avgLvl)} vs rank baseline ${expected.toLocaleString()} (${n} hunter${n === 1 ? '' : 's'})${luck ? ` · 🍀 luck −${luck}%` : ''}`;
   return gate.calibrated;
 }
 
@@ -1431,6 +1380,10 @@ const SPEED_RANK_BASE = { E: 0.75, D: 0.80, C: 0.85, B: 0.90, A: 0.95, S: 1.05, 
 const SPEED_PARTY_CAP = 1.25; // Push #103j: no regular beast faster than 1.25× the party's average speed (boss 1.35×)
 function _speedJitter(seed) { let h = 2166136261; for (const ch of String(seed || '')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return 0.60 + (h % 1000) / 1000 * 0.60; } // Push #103j: 0.60 … 1.20 (was 0.70 … 1.35)
 function _anchorSpeed(gate, roleFactor = 1, boss = false, seed = '') {
+  if (gate && gate.calibrated && gate.calibrated.mode === 'fixed-rank-v1') {
+    const base = { E:20, D:30, C:45, B:65, A:90, S:130, SS:160 }[String(gate.rank || '').toUpperCase()] || 20;
+    return base * (boss ? 1.2 : _speedJitter(seed)); // fixed per-rank test values; no player stats
+  }
   const avg = (gate && gate.calibrated && gate.calibrated.avgSpeed) || 0;
   if (!avg) return 0;
   const rb = SPEED_RANK_BASE[String(gate.rank || 'E').toUpperCase()] || 0.85;

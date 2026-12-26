@@ -43,8 +43,9 @@ function strengthLabel(pct) {
 // (70–160%), so what the card says is what the monsters hit like.
 function strengthText(rank, pct, gate = null) {
   const cal = gate && gate.calibrated;
+  if (cal && cal.mode === 'fixed-rank-v1') return `${rank} rank gate ${pct}% — ${cal.label} · fixed rank difficulty (not adjusted to party)`;
   if (cal) return `${rank} rank gate ${pct}% — ${cal.label} · monsters ×${cal.severity} HP/ATK/DEF (${gate.severityNote || 'calibrated to party'})`;
-  return `${rank} rank gate ${pct}% — ${strengthLabel(pct)}${pct >= 100 ? ` (strongest possible ${rank}-rank gate)` : ''} · final severity set by party strength at launch`;
+  return `${rank} rank gate ${pct}% — ${strengthLabel(pct)}${pct >= 100 ? ` (strongest possible ${rank}-rank gate)` : ''} · difficulty follows gate rank and its own roll`;
 }
 // Shared by spawnGate() and GateRaid.reconstruct(): same monsters everywhere.
 // Push #88t — MONSTER FAMILIES. A gate has ONE theme (derived from its boss)

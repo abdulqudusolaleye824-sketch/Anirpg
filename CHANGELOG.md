@@ -1,3 +1,8 @@
+## 1.0.266 — owner story preview and fixed-rank gate raids
+
+- Add private owner-only Chapter 1 forest scene preview and dot commands.
+- New gate raids use rank-based difficulty rather than party calibration.
+
 ## 1.0.265 — upgrade allocation limit
 - Raise the per-command allocation limit to 1,000,000; reject invalid amounts instead of silently changing them.
 - Existing point balances and total allocation behavior are unchanged.

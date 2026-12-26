@@ -2640,6 +2640,9 @@ async function connectBot(personalityKey, authDir, getDatabase, saveDatabase, op
     } catch (e) {}
 
     const config = readConfigCached();
+    // Story-preview dot commands only; do not alter the existing slash command namespace.
+    const _storyDot = /^\.(help|story|chat)(?=\s|$)([\s\S]*)$/i.exec(messageText.trim());
+    if (_storyDot) messageText = config.prefix + 'astrapreview ' + _storyDot[1].toLowerCase() + _storyDot[2];
     // Push #96h-m: `!xp` works exactly like `/xp`.
     if (/^!xp\b/i.test(messageText.trim())) messageText = config.prefix + messageText.trim().slice(1);
     const isCommand = messageText.startsWith(config.prefix);

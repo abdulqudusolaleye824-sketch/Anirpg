@@ -313,6 +313,11 @@ module.exports = async (sock, msg, messageText, config, getDatabase, saveDatabas
     return;
   }
 
+  // Private, owner-only preview; bypass generic XP and normal player progression.
+  if (commandName === 'astrapreview') {
+    return require('../rpg/story/OwnerPreview').handle(sock, msg, args, getDatabase, saveDatabase, sender);
+  }
+
   if (!commandName) {
     return sock.sendMessage(
       chatId,

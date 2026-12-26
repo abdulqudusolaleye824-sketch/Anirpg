@@ -214,7 +214,7 @@ module.exports = {
       saveDatabase();
 
       if (res.lateJoin) { // Push #96h-f: affiliates/members hired after the start raid immediately
-        return sock.sendMessage(chatId, { text: [FRAME, `${rd.emoji} *${player.name} joins the raid mid-fight!*`, FRAME, ...(() => { try { const l = require('../../rpg/utils/SSRank').joinLine(player, 'raid'); return l ? [l, ``] : []; } catch (e) { return []; } })(), `${rd.label} [${gate.id}] · floor ${gate.currentFloor || 1}/${gate.totalFloors}`, `👥 Party: ${res.raid.members.map(m => m.name).join(', ')}`, `⚔️ You are in — */gateraid ${code} attack* when it is your turn. The beasts have re-calibrated to the bigger party.`, FRAME].join('\n') }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: [FRAME, `${rd.emoji} *${player.name} joins the raid mid-fight!*`, FRAME, ...(() => { try { const l = require('../../rpg/utils/SSRank').joinLine(player, 'raid'); return l ? [l, ``] : []; } catch (e) { return []; } })(), `${rd.label} [${gate.id}] · floor ${gate.currentFloor || 1}/${gate.totalFloors}`, `👥 Party: ${res.raid.members.map(m => m.name).join(', ')}`, `⚔️ You are in — */gateraid ${code} attack* when it is your turn. Gate difficulty remains unchanged.`, FRAME].join('\n') }, { quoted: msg });
       }
       const isOpenKey = !!keyData.isAffiliate;
       const solo = res.raid.members.length <= 1;
@@ -289,7 +289,7 @@ module.exports = {
           ...(pro ? [UI.PRO_BAR, `${rd.emoji} *RAID STARTED!* 💎`, UI.PRO_BAR] : [`${rd.emoji} *RAID STARTED!*`, UI.FREE_BAR]),
           `${gate.ssWarped ? (GATE_RANKS['SS'] || rd).label : rd.label} [${gate.id}]`,
           ...(gate.strengthPct ? [`💪 Strength: *${require('../../rpg/dungeons/GateManager').strengthText(gate.rank, gate.strengthPct, gate)}*`] : []),
-          ...(gate.calibrated ? [`🎯 Severity: *${gate.calibrated.label}* ×${gate.calibrated.severity} — tuned to your party's power (${gate.calibrated.partyPower.toLocaleString()})${gate.calibrated.luck ? ` · 🍀 luck −${gate.calibrated.luck}%` : ''}`] : []),
+          ...(gate.calibrated ? [gate.calibrated.mode === 'fixed-rank-v1' ? `🎯 Difficulty is fixed by gate rank and its original roll.` : `🎯 Legacy active raid severity: *${gate.calibrated.label || 'unknown'}* ×${gate.calibrated.severity || 1}`] : []),
           `🗺️ Floor 1/${gate.totalFloors}`,
           ``,
           `👥 *Party (${raid.members.length}):*`,
